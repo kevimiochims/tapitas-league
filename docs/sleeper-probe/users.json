@@ -1,0 +1,148 @@
+[
+    {
+        "avatar": "6f925123e8c7894bf1cddb0e21a9ae71",
+        "display_name": "IamMEG",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "mention_pn": "on",
+            "team_name": "IamMegatron"
+        },
+        "settings": null,
+        "user_id": "471865904641077248"
+    },
+    {
+        "avatar": "6df5aaae89f15d8d368d7dbe4e90bc1d",
+        "display_name": "peytaodamassa",
+        "is_bot": false,
+        "is_owner": true,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "off",
+            "allow_sms": "on",
+            "archived": "off",
+            "avatar": "https://sleepercdn.com/uploads/44974ef613f6b07e632ece9d9399504b",
+            "mention_pn": "on",
+            "team_name": "Peytao da Massa"
+        },
+        "settings": null,
+        "user_id": "757475260454010880"
+    },
+    {
+        "avatar": "59306b11a80cd030da2f2420c106a86f",
+        "display_name": "Oldbrady",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "mention_pn": "on",
+            "team_name": "Oldbrady"
+        },
+        "settings": null,
+        "user_id": "871802698553577472"
+    },
+    {
+        "avatar": "220c94ec637b8f0977121b6af70b0167",
+        "display_name": "HOWMUCHYOUTRUCK",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "avatar": "https://sleepercdn.com/uploads/19d2425c70734ba6cac39c5c98bfca6d.jpg",
+            "mention_pn": "on",
+            "team_name": "HOWMUCHYOUTRUCKYOUCOME\u2026"
+        },
+        "settings": null,
+        "user_id": "871803170945474560"
+    },
+    {
+        "avatar": "45fa398e2dabae789dca45da082da923",
+        "display_name": "PequersVerde",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "mention_pn": "on",
+            "team_name": "Pequers Verde"
+        },
+        "settings": null,
+        "user_id": "871803521098514432"
+    },
+    {
+        "avatar": "8eb8f8bf999945d523f2c4033f70473e",
+        "display_name": "Patrolao",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "mention_pn": "on",
+            "team_name": "Patrolao Squad"
+        },
+        "settings": null,
+        "user_id": "871804679330402304"
+    },
+    {
+        "avatar": "b1146c389b08da25938e0d6f3f8e766d",
+        "display_name": "ocupayresiste",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "mention_pn": "on",
+            "team_name": "Ocupa & Resiste"
+        },
+        "settings": null,
+        "user_id": "871806255885369344"
+    },
+    {
+        "avatar": "8eb8f8bf999945d523f2c4033f70473e",
+        "display_name": "moneyball1",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "avatar": "https://sleepercdn.com/uploads/692ec6aa88bd583f322cd7a337646b8c.jpg",
+            "mention_pn": "on",
+            "team_name": "MONEYBALL"
+        },
+        "settings": null,
+        "user_id": "871809663451246592"
+    },
+    {
+        "avatar": "59571eb6f35cf3dabff22ed2e810259c",
+        "display_name": "rincaohero",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "avatar": "https://sleepercdn.com/uploads/6428ca1086baced006431b552bd0ec1e.jpg",
+            "mention_pn": "on",
+            "team_name": "Rincao del Rey Settlers"
+        },
+        "settings": null,
+        "user_id": "1001604223466856448"
+    },
+    {
+        "avatar": "e95649e02b760bc09796d1d49aff2b47",
+        "display_name": "H-Lera_do_Mahl",
+        "is_bot": false,
+        "is_owner": false,
+        "league_id": "1361545167261138944",
+        "metadata": {
+            "allow_pn": "on",
+            "mention_pn": "on",
+            "team_name": "H\u2019Lera do Mahl"
+        },
+        "settings": null,
+        "user_id": "1251561729364594688"
+    }
+]
