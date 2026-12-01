@@ -731,8 +731,9 @@ function automacaoIADaSemana() {
     if (r.importacao && t0 - inicioCadeia > AUTO_AVISO_IMPORTACAO_MS && !props.getProperty('AUTO_AVISO_IMPORTACAO')) {
       props.setProperty('AUTO_AVISO_IMPORTACAO', '1')
       avisaPorEmail_('Tapitas: semana ainda não importada',
-        `${r.texto}\n\nA automação de IA está esperando a rotina semanal (importação + Power Ranking) e confere de novo a cada 20 min. ` +
-        'Veja o log da executaRotinaSemanal em Execuções.')
+        `${r.texto}\n\nA automação de IA confere de novo a cada 20 min. Normalmente é um titular que não jogou e o Sleeper ainda não fechou a semana ` +
+        '(AutoSub pendente): se você já sabe a troca pelo app, anote na aba AUTOSUB (Season, Week, Time, Sai, Entra; "nenhum" em Entra se o GM não marcou reserva) ' +
+        'e a semana entra na próxima conferência. Veja o log em Execuções.')
     }
     if (!prazoOk) {
       apagaRetentativaAuto_()
@@ -755,8 +756,15 @@ function passoAuto_(t0) {
   const limite = t0 + AUTO_TEMPO_MS
   const cabeTextoLongo = () => Date.now() < t0 + 6 * 60 * 1000 - AUTO_FOLGA_TEXTO_LONGO_MS
 
-  // 1) A semana precisa estar importada e com o Power Ranking calculado
-  const imp = semanaImportada_()
+  // 1) A semana precisa estar importada e com o Power Ranking calculado. Se
+  //    ainda não entrou, tenta importar agora: a rotina só grava quando o
+  //    placar é final (AutoSub incluído; ver rotina-semanal-2026.gs)
+  let imp = semanaImportada_()
+  if (!imp.ok && imp.naoImportada && typeof executaRotinaSemanal === 'function') {
+    Logger.log('[AUTO] Semana ainda não importada: rodando a rotina semanal agora.')
+    executaRotinaSemanal()
+    imp = semanaImportada_()
+  }
   if (!imp.ok) {
     return { feito: false, importacao: true, texto: imp.texto, espera: AUTO_ESPERA_IMPORTACAO_MS, motivo: 'esperando a rotina semanal' }
   }
@@ -837,7 +845,7 @@ function semanaImportada_() {
   const h = values[0].map(v => String(v).trim())
   const iS = h.indexOf('Season'), iW = h.indexOf('Week'), iPR = h.indexOf('Power Ranking')
   const linhas = values.slice(1).filter(r => String(r[iS]).trim() === String(CONFIG_2026.YEAR) && String(r[iW]).trim() === String(semana))
-  if (!linhas.length) return { ok: false, texto: `a semana ${semana} de ${CONFIG_2026.YEAR} ainda não foi importada` }
+  if (!linhas.length) return { ok: false, naoImportada: true, texto: `a semana ${semana} de ${CONFIG_2026.YEAR} ainda não foi importada (esperando o placar final do Sleeper)` }
   if (iPR >= 0 && !linhas.every(r => Number(String(r[iPR]).replace(',', '.')) > 0)) {
     return { ok: false, texto: `a semana ${semana} foi importada, mas o Power Ranking ainda não foi calculado` }
   }

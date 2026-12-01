@@ -1,39 +1,34 @@
 // =============================================================================
-// CONFERÊNCIA DO PLACAR COM O SLEEPER (AutoSub e correções de pontos)
+// CONFERÊNCIA DO PLACAR COM O SLEEPER (rede de segurança) E AUDITORIA
 // -----------------------------------------------------------------------------
-// O AutoSub do Sleeper troca um titular que não jogou pelo reserva escolhido
-// pelo GM, mas o Sleeper pode aplicar essa troca DEPOIS da madrugada de terça,
-// quando a rotina semanal já gravou a semana. Aí a planilha fica com o titular
-// zerado, o placar errado (às vezes até o vencedor errado) e os recaps contam
-// essa versão.
+// A importação de terça já espera o placar final (AutoSub incluído): ver
+// "PLACAR FINAL E AUTOSUB" no rotina-semanal-2026.gs. Este arquivo é a rede de
+// segurança e a ferramenta para conferir o passado:
 //
-// Esta conferência roda dentro da automação de IA (automacaoIADaSemana, no
-// recaps-ia.gs), antes dos recaps, e de novo toda vez que a automação roda até
-// a próxima importação (inclusive no gatilho diário das 9h):
-//   1. Compara a última semana importada com o Sleeper de agora: pontos de
-//      cada time e titulares.
-//   2. Se mudou: guarda uma cópia das linhas na aba _BACKUP_PLACAR, apaga a
-//      semana da GAME_FACTS_ALL e roda a rotina semanal de novo (importação +
-//      H2H + Power Ranking). Se a importação falhar, as linhas antigas voltam.
-//      Recaps e notas são mantidos onde nada mudou de verdade; o resto é
-//      reescrito pela automação. Se a matéria já tinha saído e algum
-//      confronto mudou, ela é retirada e escrita de novo; o meme em prévia é
-//      refeito; meme já publicado fica (você recebe um e-mail).
-//   3. Na terça de manhã, se algum titular está com 0,00 ponto (pode ser um
-//      AutoSub ainda não aplicado), a automação segura os textos até
-//      PLACAR_ESPERA_AUTOSUB_ATE_HORA, conferindo o Sleeper a cada 20 min. Se o
-//      AutoSub aparecer, corrige antes de escrever; se não, segue com o placar
-//      que está. Para não esperar nunca, use 0.
+// AUTOMÁTICO (dentro da automação de IA, inclusive às 9h e às 15h, até a
+// próxima importação): depois que o Sleeper fecha a semana, compara os pontos
+// de cada time na planilha com o Sleeper. Se mudou (AutoSub anotado errado na
+// aba AUTOSUB, semana importada no limite sem confirmação, correção de pontos):
+//   - guarda uma cópia das linhas na aba _BACKUP_PLACAR, apaga a semana e
+//     roda a rotina semanal de novo (se a importação falhar, as linhas voltam);
+//   - mantém recaps e notas onde nada mudou de verdade (mesmo resultado e menos
+//     de 1 ponto); o resto a automação reescreve;
+//   - se algum confronto mudou, a matéria da rodada sai e é escrita de novo; o
+//     meme em prévia é refeito; meme publicado fica (você recebe e-mail).
 //
+// NA MÃO (Executar):
+//   corrigePlacarDaSemana()      → confere e corrige a última semana agora.
+//   auditaPlacaresSleeper()      → confere TODAS as semanas do Sleeper que estão
+//                                   na planilha (só lê; resultado na aba
+//                                   _AUDITORIA_PLACAR e no log).
+//   corrigeSemanaAntiga(ano, semana) → corrige uma semana antiga apontada pela
+//                                   auditoria (ex.: corrigeSemanaAntiga(2026, 9)).
+//   diagnosticoAutoSub()         → mostra no log os campos que o Sleeper manda.
 // NÃO altera o rotina-semanal-2026.gs: só usa as funções dele.
-//
-// Para investigar: diagnosticoAutoSub() mostra no log, para a última semana,
-// os titulares zerados e todos os campos que o Sleeper manda no confronto e no
-// elenco de cada time (para ver se ele já informa o AutoSub antes da troca).
 // =============================================================================
 
-const PLACAR_ESPERA_AUTOSUB_ATE_HORA = 8   // terça, horário de Brasília
 const PLACAR_ABA_BACKUP = '_BACKUP_PLACAR'
+const PLACAR_ABA_AUDITORIA = '_AUDITORIA_PLACAR'
 // Posições fixas das colunas gravadas pela rotina (buildHorizontalRow2026)
 const PLACAR_COL_TIME = 2
 const PLACAR_COL_PF = 4
@@ -46,45 +41,28 @@ function placarDisponivel_() {
     typeof executaRotinaSemanal === 'function'
 }
 
-// Chamada pela automação. Devolve { ok } | { esperar, texto } | { reimportou, texto }
+// O Sleeper já fechou a semana (AutoSubs aplicados)?
+function sleeperFechouSemana_(leagueId, semana) {
+  const liga = fetchSleeper2026(`/league/${leagueId}`)
+  return Number(liga && liga.settings && liga.settings.last_scored_leg) >= Number(semana)
+}
+
+// Chamada pela automação. Devolve { ok } | { reimportou, texto }
 function verificaPlacarDaSemana_() {
   if (!placarDisponivel_()) return { ok: true }
   const semana = ultimaSemanaEncerrada2026_(Date.now())
   if (semana < 1 || semana > CONFIG_2026.TOTAL_WEEKS) return { ok: true }
   const ano = CONFIG_2026.YEAR
+  // Antes de o Sleeper fechar, o placar dele ainda não tem os AutoSubs: não
+  // adianta comparar (e o anotado na aba AUTOSUB pareceria "diferente")
+  if (!sleeperFechouSemana_(CONFIG_2026.SLEEPER_LEAGUE_ID, semana)) return { ok: true }
+  if (typeof registraEventoSleeper2026_ === 'function') registraEventoSleeper2026_(semana, 'Sleeper fechou a semana (visto na conferência)')
   const c = conferePlacarSleeper_(ano, semana)
   if (c.erro) { Logger.log(`[PLACAR] ${c.erro}. Sigo com o placar da planilha.`); return { ok: true } }
-
-  if (c.diferencas.length) {
-    Logger.log(`[PLACAR] A semana ${semana} mudou no Sleeper depois da importação:\n  ${c.diferencas.join('\n  ')}`)
-    const r = reimportaSemana_(ano, semana)
-    return r.ok ? { reimportou: true, texto: r.texto } : { ok: true }
-  }
-
-  if (c.zerados.length && esperandoAutoSub_() && !recapsDaSemanaEscritos_(ano, semana)) {
-    const props = PropertiesService.getScriptProperties()
-    const chave = `${ano}-${semana}`
-    if (props.getProperty('PLACAR_DIAGNOSTICO') !== chave) {
-      props.setProperty('PLACAR_DIAGNOSTICO', chave)
-      try { diagnosticoAutoSub() } catch (e) { Logger.log(`[PLACAR] Diagnóstico falhou: ${e.message}`) }
-    }
-    return { esperar: true, texto: `titular(es) com 0,00 na semana ${semana} (${c.zerados.join('; ')}): esperando um possível AutoSub no Sleeper até ${PLACAR_ESPERA_AUTOSUB_ATE_HORA}h` }
-  }
-  return { ok: true }
-}
-
-// Terça, antes da hora limite (horário de Brasília)
-function esperandoAutoSub_() {
-  if (!(PLACAR_ESPERA_AUTOSUB_ATE_HORA > 0)) return false
-  const agora = new Date()
-  const diaSemana = Number(Utilities.formatDate(agora, 'America/Sao_Paulo', 'u')) // 1 = segunda ... 7 = domingo
-  const hora = Number(Utilities.formatDate(agora, 'America/Sao_Paulo', 'H'))
-  return diaSemana === 2 && hora < PLACAR_ESPERA_AUTOSUB_ATE_HORA
-}
-
-function recapsDaSemanaEscritos_(ano, semana) {
-  const { linhas } = linhasDaSemana_(ano, semana)
-  return linhas.some(l => String(l.recap || '').trim())
+  if (!c.diferencas.length) return { ok: true }
+  Logger.log(`[PLACAR] A semana ${semana} mudou no Sleeper depois da importação:\n  ${c.diferencas.join('\n  ')}`)
+  const r = reimportaSemana_(ano, semana)
+  return r.ok ? { reimportou: true, texto: r.texto } : { ok: true }
 }
 
 // Linhas da semana na GAME_FACTS_ALL (com o número da linha na planilha)
@@ -113,39 +91,37 @@ function linhasDaSemana_(ano, semana) {
   return { sheet, linhas, iRecap, iNote, largura: h.length }
 }
 
-// Compara a planilha com o Sleeper de agora
-function conferePlacarSleeper_(ano, semana) {
+// Compara a planilha com o Sleeper de agora (pontos de cada time)
+function conferePlacarSleeper_(ano, semana, leagueId, playerDict) {
   const { linhas } = linhasDaSemana_(ano, semana)
-  if (!linhas.length) return { erro: `Semana ${semana} ainda não está na planilha` }
+  if (!linhas.length) return { erro: `Semana ${semana} de ${ano} não está na planilha` }
   let sleeper
   try {
-    sleeper = scrapeSleeperWeekData2026(semana, getPlayerDict2026())
+    sleeper = scrapeSleeperWeekData2026(Number(semana), playerDict || getPlayerDict2026(), leagueId)
   } catch (e) {
     return { erro: `Sleeper não respondeu (${e.message})` }
   }
-  if (!sleeper || !Object.keys(sleeper).length) return { erro: 'Sleeper não devolveu os confrontos' }
+  if (!sleeper || !Object.keys(sleeper).length) return { erro: `Sleeper não devolveu os confrontos da semana ${semana} de ${ano}` }
   const times = {}
   Object.values(sleeper).forEach(m => [m.teamA, m.teamB].forEach(t => { times[t.teamName] = t }))
 
-  const diferencas = [], zerados = []
+  const diferencas = [], detalhes = [], semPar = []
   linhas.forEach(l => {
     const s = times[l.time]
-    if (!s) return
-    const nomesSleeper = s.starters.map(p => String(p.name || '').trim())
+    if (!s) { semPar.push(l.time); return }
+    if (Math.abs(l.pf - s.pf) <= 0.005) return
+    const adversario = String(l.valores[3]).trim()
+    const oppS = times[adversario], oppL = linhas.find(x => x.time === adversario)
+    const viraResultado = Boolean(oppS && oppL && Math.sign(l.pf - oppL.pf) !== Math.sign(s.pf - oppS.pf))
     const trocas = []
-    nomesSleeper.forEach((nome, k) => {
-      const antes = l.titulares[k] || ''
+    s.starters.forEach((p, k) => {
+      const nome = String(p.name || '').trim(), antes = l.titulares[k] || ''
       if (nome !== antes && nome !== '--empty--') trocas.push(`${antes || '(vazio)'} → ${nome}`)
     })
-    // Só os pontos decidem (nome diferente no cache de jogadores não é troca)
-    if (Math.abs(l.pf - s.pf) > 0.005) {
-      diferencas.push(`${l.time}: planilha ${l.pf.toFixed(2)} x Sleeper ${s.pf.toFixed(2)}${trocas.length ? ` (titulares: ${trocas.join(', ')})` : ''}`)
-    }
-    s.starters.forEach(p => {
-      if (p.name && p.name !== '--empty--' && Number(p.pts) === 0) zerados.push(`${l.time}: ${p.name}`)
-    })
+    diferencas.push(`${l.time}: planilha ${l.pf.toFixed(2)} x Sleeper ${s.pf.toFixed(2)}${trocas.length ? ` (titulares: ${trocas.join(', ')})` : ''}`)
+    detalhes.push({ time: l.time, adversario, planilha: l.pf, sleeper: s.pf, trocas: trocas.join(', '), viraResultado })
   })
-  return { diferencas, zerados }
+  return { diferencas, detalhes, semPar, sleeper }
 }
 
 // Apaga a semana e importa de novo, mantendo os textos onde nada mudou
@@ -249,15 +225,130 @@ function avisaPlacar_(assunto, texto) {
 function corrigePlacarDaSemana() {
   if (!placarDisponivel_()) throw new Error('Precisa do rotina-semanal-2026.gs no mesmo projeto.')
   const semana = ultimaSemanaEncerrada2026_(Date.now())
-  const c = conferePlacarSleeper_(CONFIG_2026.YEAR, semana)
-  if (c.erro) { Logger.log(`[PLACAR] ${c.erro}`); return }
-  if (!c.diferencas.length) {
-    Logger.log(`[PLACAR] Semana ${semana}: a planilha já bate com o Sleeper.${c.zerados.length ? ` Titulares com 0,00: ${c.zerados.join('; ')}.` : ''}`)
+  if (!sleeperFechouSemana_(CONFIG_2026.SLEEPER_LEAGUE_ID, semana)) {
+    Logger.log(`[PLACAR] O Sleeper ainda não fechou a semana ${semana}: o placar dele ainda pode mudar (AutoSub). Rode de novo mais tarde.`)
     return
   }
+  const c = conferePlacarSleeper_(CONFIG_2026.YEAR, semana)
+  if (c.erro) { Logger.log(`[PLACAR] ${c.erro}`); return }
+  if (!c.diferencas.length) { Logger.log(`[PLACAR] Semana ${semana}: a planilha já bate com o Sleeper.`); return }
   Logger.log(`[PLACAR] Diferenças:\n  ${c.diferencas.join('\n  ')}`)
   const r = reimportaSemana_(CONFIG_2026.YEAR, semana)
   if (r.ok && typeof automacaoIADaSemana === 'function') automacaoIADaSemana()
+}
+
+// Ligas do Sleeper por temporada, seguindo a liga anterior (2026 → 2025 → ...)
+function ligasDoSleeper_() {
+  const mapa = {}
+  let id = CONFIG_2026.SLEEPER_LEAGUE_ID
+  for (let n = 0; id && id !== '0' && n < 8; n++) {
+    const l = fetchSleeper2026(`/league/${id}`)
+    if (!l) break
+    mapa[String(l.season)] = { id: String(id), fechada: Number(l.settings && l.settings.last_scored_leg) || 0 }
+    id = l.previous_league_id
+  }
+  return mapa
+}
+
+// Confere todas as semanas do Sleeper que estão na planilha. Só lê: o
+// resultado vai para a aba _AUDITORIA_PLACAR (refeita a cada execução)
+function auditaPlacaresSleeper() {
+  if (!placarDisponivel_()) throw new Error('Precisa do rotina-semanal-2026.gs no mesmo projeto.')
+  const ligas = ligasDoSleeper_()
+  Logger.log(`[AUDITORIA] Temporadas no Sleeper: ${Object.keys(ligas).sort().join(', ')}`)
+  const values = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL').getDataRange().getValues()
+  const semanas = new Set()
+  const puladas = new Set()
+  values.slice(1).forEach(r => {
+    const season = String(parseInt(r[0]))
+    if (!ligas[season]) return
+    const rotulo = String(r[1]).replace(/^'/, '').trim()
+    if (!/^\d+$/.test(rotulo)) { puladas.add(`${season} ${rotulo}`); return }
+    if (Number(rotulo) > ligas[season].fechada) return // o Sleeper ainda não fechou
+    semanas.add(`${season}|${rotulo}`)
+  })
+  const ordem = Array.from(semanas).sort((a, b) => { const [sa, wa] = a.split('|').map(Number), [sb, wb] = b.split('|').map(Number); return sa - sb || wa - wb })
+  const dict = getPlayerDict2026()
+  const linhas = [['Season', 'Week', 'Time', 'Adversário', 'PF planilha', 'PF Sleeper', 'Diferença', 'Titulares (planilha → Sleeper)', 'Muda o vencedor?']]
+  const problemas = [], semPar = new Set()
+  const inicio = Date.now()
+  let conferidas = 0
+  for (const k of ordem) {
+    if (Date.now() - inicio > 4.5 * 60 * 1000) { problemas.push(`Parei por tempo depois de ${conferidas} semanas: rode de novo para continuar (as já conferidas são refeitas).`); break }
+    const [season, week] = k.split('|')
+    const c = conferePlacarSleeper_(Number(season), Number(week), ligas[season].id, dict)
+    conferidas++
+    if (c.erro) { problemas.push(c.erro); continue }
+    c.semPar.forEach(t => semPar.add(`${season}: ${t}`))
+    c.detalhes.forEach(d => linhas.push([season, week, d.time, d.adversario, d.planilha, d.sleeper, Number((d.sleeper - d.planilha).toFixed(2)), d.trocas, d.viraResultado ? 'SIM' : 'não']))
+  }
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  let sh = ss.getSheetByName(PLACAR_ABA_AUDITORIA)
+  if (!sh) sh = ss.insertSheet(PLACAR_ABA_AUDITORIA)
+  sh.clear()
+  sh.getRange(1, 1, linhas.length, linhas[0].length).setValues(linhas)
+  sh.getRange(1, 1, 1, linhas[0].length).setFontWeight('bold')
+  const n = linhas.length - 1
+  Logger.log(`[AUDITORIA] ${conferidas} semana(s) conferida(s). ${n ? `${n / 2} confronto(s) com placar diferente do Sleeper (detalhes na aba ${PLACAR_ABA_AUDITORIA}):\n  ` + linhas.slice(1).map(r => `${r[0]} W${r[1]} ${r[2]}: ${r[4]} x ${r[5]}${r[8] === 'SIM' ? ' (MUDA O VENCEDOR)' : ''}`).join('\n  ') : 'Tudo bate com o Sleeper.'}`)
+  if (puladas.size) Logger.log(`[AUDITORIA] Semanas com rótulo duplo (não conferidas): ${Array.from(puladas).join(', ')}`)
+  if (semPar.size) Logger.log(`[AUDITORIA] Times da planilha que não casaram com o Sleeper pelo nome (não conferidos): ${Array.from(semPar).join(', ')}`)
+  problemas.forEach(p => Logger.log(`[AUDITORIA] ${p}`))
+}
+
+// Corrige uma semana antiga apontada pela auditoria: atualiza, nas próprias
+// linhas, placar, resultado, margem, titulares e reservas dos confrontos que
+// mudaram, apaga recap e nota deles (a automação reescreve) e recalcula H2H e
+// Power Ranking. Guarda cópia das linhas na aba _BACKUP_PLACAR.
+function corrigeSemanaAntiga(ano, semana) {
+  ano = Number(ano); semana = Number(semana)
+  if (!ano || !semana) throw new Error('Use assim: corrigeSemanaAntiga(2026, 9)')
+  if (!placarDisponivel_()) throw new Error('Precisa do rotina-semanal-2026.gs no mesmo projeto.')
+  if (ano === CONFIG_2026.YEAR && semana === ultimaSemanaEncerrada2026_(Date.now())) return corrigePlacarDaSemana()
+  const liga = ligasDoSleeper_()[String(ano)]
+  if (!liga) throw new Error(`Não achei a liga de ${ano} no Sleeper.`)
+  const c = conferePlacarSleeper_(ano, semana, liga.id, getPlayerDict2026())
+  if (c.erro) { Logger.log(`[CORREÇÃO] ${c.erro}`); return }
+  if (!c.diferencas.length) { Logger.log(`[CORREÇÃO] ${ano} semana ${semana}: já bate com o Sleeper.`); return }
+
+  const { sheet, linhas, iRecap, iNote } = linhasDaSemana_(ano, semana)
+  const times = {}
+  Object.values(c.sleeper).forEach(m => [m.teamA, m.teamB].forEach(t => { times[t.teamName] = t }))
+  const afetados = new Set()
+  c.detalhes.forEach(d => { afetados.add(d.time); afetados.add(d.adversario) })
+  const alvo = linhas.filter(l => afetados.has(l.time))
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  let backup = ss.getSheetByName(PLACAR_ABA_BACKUP)
+  if (!backup) { backup = ss.insertSheet(PLACAR_ABA_BACKUP); backup.hideSheet() }
+  backup.getRange(backup.getLastRow() + 1, 1, alvo.length, alvo[0].valores.length).setValues(alvo.map(l => l.valores))
+
+  const viradas = []
+  alvo.forEach(l => {
+    const v = l.valores
+    const main = times[l.time], opp = times[String(v[3]).trim()]
+    if (!main || !opp) return
+    const recs = {}
+    recs[main.teamName] = { regStreakNum: v[10], totStreakNum: v[11] }
+    recs[opp.teamName] = { regStreakNum: v[13], totStreakNum: v[14] }
+    const nova = buildHorizontalRow2026(ano, v[1], main, opp, v[8], v[9], recs)
+    if (String(nova[6]) !== l.resultado) viradas.push(`${l.time}: ${l.resultado} → ${nova[6]}`)
+    sheet.getRange(l.linha, 5, 1, 4).setValues([nova.slice(4, 8)])      // PF, PA, resultado, margem
+    sheet.getRange(l.linha, 13).setValue(nova[12])                       // máximo possível do time
+    sheet.getRange(l.linha, 16).setValue(nova[15])                       // máximo possível do adversário
+    sheet.getRange(l.linha, 17, 1, 84).setValues([nova.slice(16, 100)])  // titulares e reservas dos dois
+    if (iRecap >= 0) sheet.getRange(l.linha, iRecap + 1).setValue('')
+    if (iNote >= 0) sheet.getRange(l.linha, iNote + 1).setValue('')
+  })
+  SpreadsheetApp.flush()
+  // Mesmos recálculos da rotina semanal (as funções ficam em outros arquivos)
+  if (typeof updateH2HColumns2026 === 'function') executaEtapa_('Colunas H2H da GAME_FACTS_ALL', updateH2HColumns2026)
+  if (typeof updateHeadToHeadStats === 'function') executaEtapa_('Aba de Head-to-Head', updateHeadToHeadStats)
+  if (typeof calculatePowerRankingsV2 === 'function') executaEtapa_('Power Rankings', calculatePowerRankingsV2)
+  const msg = `${ano} semana ${semana} corrigida pelo Sleeper:\n  ${c.diferencas.join('\n  ')}` +
+    (viradas.length ? `\n\nATENÇÃO, o vencedor mudou (${viradas.join('; ')}). As colunas de sequência (streak) desta semana e das seguintes não são recalculadas automaticamente: me avise para ajustarmos.` : '') +
+    '\n\nRecap e nota desses confrontos foram apagados: a automação de IA reescreve. A matéria daquela rodada não é alterada.'
+  Logger.log(`[CORREÇÃO] ${msg}`)
+  avisaPlacar_(`Tapitas: ${ano} semana ${semana} corrigida`, msg)
 }
 
 // Mostra no log o que o Sleeper informa sobre os titulares zerados e todos os
