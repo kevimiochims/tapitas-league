@@ -147,8 +147,17 @@ function executaAutomacaoSemanal2026() {
 
     const playerDict = getPlayerDict2026();
 
+    // A semana só entra quando o placar é final (AutoSub incluído). Ver
+    // semanaProntaParaImportar2026_ logo abaixo desta função.
+    const prontidao = semanaProntaParaImportar2026_(currentWeek, playerDict);
+    if (!prontidao.pronta) {
+      Logger.log(`[IMPORTAÇÃO] Semana ${currentWeek} ainda NÃO importada: ${prontidao.motivo}. A automação confere de novo a cada 20 min.`);
+      return false;
+    }
+    Logger.log(`[IMPORTAÇÃO] Semana ${currentWeek} pronta: ${prontidao.motivo}.`);
+
     Logger.log(`[IMPORTAÇÃO] Semana ${currentWeek} ainda não está na planilha. Buscando confrontos no Sleeper...`);
-    const finalMatchups = scrapeSleeperWeekData2026(currentWeek, playerDict);
+    const finalMatchups = scrapeSleeperWeekData2026(currentWeek, playerDict, null, prontidao.trocas);
     Logger.log(`[IMPORTAÇÃO] ${Object.keys(finalMatchups).length} confrontos encontrados no Sleeper.`);
 
     if (Object.keys(finalMatchups).length === 0) {
@@ -213,6 +222,8 @@ function executaAutomacaoSemanal2026() {
       const lastRow = gamesSheet.getLastRow();
       gamesSheet.getRange(lastRow + 1, 1, rowsToWrite.length, rowsToWrite[0].length).setValues(rowsToWrite);
       Logger.log(`[IMPORTAÇÃO] ✔ SUCESSO: Semana ${currentWeek} de ${CONFIG_2026.YEAR} gravada (${rowsToWrite.length} linhas, ${rowsToWrite.length / 2} confrontos) no fim da GAME_FACTS_ALL.`);
+      registraEventoSleeper2026_(currentWeek, `importada: ${prontidao.motivo}`);
+      if (prontidao.aviso) avisaImportacao2026_(`Tapitas: semana ${currentWeek} importada sem confirmar AutoSub`, prontidao.aviso);
       return true;
     }
     Logger.log('[IMPORTAÇÃO] Nenhuma linha montada para gravar.');
@@ -223,6 +234,123 @@ function executaAutomacaoSemanal2026() {
   } finally {
     lock.releaseLock();
   }
+}
+
+// =============================================================================
+// PLACAR FINAL E AUTOSUB
+// -----------------------------------------------------------------------------
+// O AutoSub do Sleeper troca o titular que não jogou pelo reserva escolhido
+// pelo GM, mas o Sleeper só aplica a troca quando FECHA a semana (horas depois
+// do Monday Night), e a API pública não informa antes qual reserva foi marcado.
+// Por isso a semana só é importada quando uma destas vale:
+//   1. o Sleeper já fechou a semana (league.settings.last_scored_leg >= semana):
+//      as trocas já estão aplicadas;
+//   2. nenhum titular deixou de jogar (a maioria das semanas): o placar já é
+//      final;
+//   3. todo titular que não jogou está na aba AUTOSUB (preenchida por você no
+//      app, na segunda à noite): a troca é aplicada aqui, com os pontos que o
+//      Sleeper deu ao reserva. "nenhum" em Entra = o GM não marcou reserva.
+// Senão, espera (a automação de IA chama a rotina de novo a cada 20 min). Se
+// passar de IMPORTACAO_LIMITE_* sem fechar, importa assim mesmo e manda e-mail.
+// Cada fechamento de semana pelo Sleeper fica anotado na aba _SLEEPER_LOG.
+// =============================================================================
+const ABA_AUTOSUB_2026 = 'AUTOSUB';
+const ABA_SLEEPER_LOG_2026 = '_SLEEPER_LOG';
+const IMPORTACAO_LIMITE_DIA_2026 = 3;   // quarta (1 = segunda ... 7 = domingo)
+const IMPORTACAO_LIMITE_HORA_2026 = 9;  // 9h de Brasília
+
+const normNome2026_ = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+// "Tee Higgins", "T. Higgins" e "T Higgins" casam entre si
+function mesmoNome2026_(a, b) {
+  if (normNome2026_(a) === normNome2026_(b)) return true;
+  const curto = v => { const p = String(v || '').trim().split(/\s+/); return p.length < 2 ? normNome2026_(v) : normNome2026_(p[0]).charAt(0) + normNome2026_(p.slice(1).join('')); };
+  return curto(a) === curto(b);
+}
+
+function semanaProntaParaImportar2026_(week, playerDict) {
+  const liga = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}`);
+  const fechada = Number(liga && liga.settings && liga.settings.last_scored_leg);
+  if (fechada >= week) {
+    registraEventoSleeper2026_(week, `Sleeper fechou a semana (last_scored_leg = ${fechada})`);
+    return { pronta: true, trocas: {}, motivo: 'o Sleeper já fechou a semana (AutoSubs aplicados)' };
+  }
+
+  const matchups = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${week}`) || [];
+  const stats = fetchSleeper2026(`/stats/nfl/regular/${CONFIG_2026.YEAR}/${week}`);
+  if (!stats) return limiteOuEspera2026_({ pronta: false, trocas: {}, motivo: 'não consegui ler as estatísticas da semana no Sleeper' });
+  // Defesa (id = sigla do time) sempre conta como "jogou"
+  const jogou = pid => !/^\d+$/.test(String(pid)) || Boolean(stats[pid] && (Number(stats[pid].gp) > 0 || Number(stats[pid].gms_active) > 0));
+  const nome = pid => (playerDict[pid] && (playerDict[pid].fullName || playerDict[pid].name)) || `ID:${pid}`;
+  const anotadas = leAbaAutoSub2026_(CONFIG_2026.YEAR, week);
+  const trocas = {}, pendentes = [], aplicadas = [];
+
+  matchups.forEach(m => {
+    const time = SLEEPER_TEAM_MAP_2026[m.roster_id] || `Team_${m.roster_id}`;
+    const titulares = m.starters || [];
+    titulares.forEach((pid, idx) => {
+      if (!pid || pid === '0' || jogou(pid)) return;
+      const sai = nome(pid);
+      const linha = anotadas.find(a => normNome2026_(a.time) === normNome2026_(time) && mesmoNome2026_(a.sai, sai));
+      if (!linha) { pendentes.push(`${time}: ${sai} não jogou`); return; }
+      if (/^(nenhum|nenhuma|nao|não|-|—)$/i.test(String(linha.entra).trim())) { aplicadas.push(`${time}: ${sai} sem reserva`); return; }
+      const entraId = (m.players || []).find(p => titulares.indexOf(p) < 0 && mesmoNome2026_(linha.entra, nome(p)));
+      if (!entraId) { pendentes.push(`${time}: reserva "${linha.entra}" (da aba AUTOSUB) não está no banco`); return; }
+      if (!jogou(entraId)) { pendentes.push(`${time}: reserva ${nome(entraId)} também não jogou`); return; }
+      (trocas[m.roster_id] = trocas[m.roster_id] || []).push({ idx, saiId: pid, entraId });
+      aplicadas.push(`${time}: ${sai} → ${nome(entraId)}`);
+    });
+  });
+
+  if (pendentes.length) {
+    return limiteOuEspera2026_({ pronta: false, trocas, motivo: `o Sleeper ainda não fechou a semana e há titular(es) que não jogaram sem AutoSub anotado na aba ${ABA_AUTOSUB_2026} (${pendentes.join('; ')})` });
+  }
+  return { pronta: true, trocas, motivo: aplicadas.length ? `AutoSub pela aba ${ABA_AUTOSUB_2026}: ${aplicadas.join('; ')}` : 'todos os titulares jogaram (placar já é final)' };
+}
+
+// Passou do limite: importa como está (avisando); senão, espera
+function limiteOuEspera2026_(r) {
+  const agora = new Date();
+  const dia = Number(Utilities.formatDate(agora, 'America/Sao_Paulo', 'u'));
+  const hora = Number(Utilities.formatDate(agora, 'America/Sao_Paulo', 'H'));
+  const passou = dia > IMPORTACAO_LIMITE_DIA_2026 || (dia === IMPORTACAO_LIMITE_DIA_2026 && hora >= IMPORTACAO_LIMITE_HORA_2026);
+  if (dia >= 2 && passou) {
+    return { pronta: true, trocas: r.trocas, motivo: `limite de espera atingido; importado como está (${r.motivo})`,
+      aviso: `A semana foi importada sem a confirmação do Sleeper: ${r.motivo}.\n\nQuando o Sleeper fechar a semana, a conferência das 9h/15h corrige o placar sozinha se ele mudar.` };
+  }
+  return r;
+}
+
+function leAbaAutoSub2026_(year, week) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(ABA_AUTOSUB_2026);
+  if (!sh) {
+    sh = ss.insertSheet(ABA_AUTOSUB_2026);
+    sh.getRange(1, 1, 1, 5).setValues([['Season', 'Week', 'Time', 'Sai', 'Entra']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+    return [];
+  }
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 5).getValues()
+    .filter(r => parseInt(r[0]) === Number(year) && parseInt(String(r[1]).replace(/[^0-9]/g, '')) === Number(week) && String(r[2]).trim() && String(r[3]).trim())
+    .map(r => ({ time: String(r[2]).trim(), sai: String(r[3]).trim(), entra: String(r[4]).trim() }));
+}
+
+// Uma linha por evento (só a 1ª vez de cada um), para sabermos a que horas
+// o Sleeper costuma fechar a semana
+function registraEventoSleeper2026_(week, evento) {
+  const props = PropertiesService.getScriptProperties();
+  const chave = `SLEEPER_EVT_${CONFIG_2026.YEAR}_${week}_${evento.replace(/[^a-z]/gi, '').slice(0, 40)}`;
+  if (props.getProperty(chave)) return;
+  props.setProperty(chave, '1');
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(ABA_SLEEPER_LOG_2026);
+  if (!sh) { sh = ss.insertSheet(ABA_SLEEPER_LOG_2026); sh.appendRow(['Quando (Brasília)', 'Season', 'Week', 'Evento']); }
+  sh.appendRow([Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'dd/MM/yyyy HH:mm'), CONFIG_2026.YEAR, week, evento]);
+  Logger.log(`[IMPORTAÇÃO] ${evento}.`);
+}
+
+function avisaImportacao2026_(assunto, texto) {
+  try { MailApp.sendEmail(Session.getEffectiveUser().getEmail(), assunto, texto); } catch (e) { Logger.log(`[IMPORTAÇÃO] Não consegui mandar o e-mail: ${e}`); }
 }
 
 // =============================================================================
@@ -586,7 +714,9 @@ function getPlayerDict2026() {
   return dict;
 }
 
-function scrapeSleeperWeekData2026(week, playerDict, leagueId) {
+// trocas (opcional): { roster_id: [{ idx, saiId, entraId }] } — AutoSub anotado
+// na aba AUTOSUB, aplicado antes de o Sleeper fechar a semana
+function scrapeSleeperWeekData2026(week, playerDict, leagueId, trocas) {
   const matchupsInWeek = {};
   const data = fetchSleeper2026(`/league/${leagueId || CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${week}`);
   if (!data || data.length === 0) return matchupsInWeek;
@@ -602,7 +732,8 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId) {
   Object.values(grouped).forEach(game => {
     if (game.length !== 2) return;
 
-    const buildTeam = (entry) => {
+    const buildTeam = (original) => {
+      const entry = aplicaTrocas2026_(original, (trocas || {})[original.roster_id]);
       const teamName = SLEEPER_TEAM_MAP_2026[entry.roster_id] || `Team_${entry.roster_id}`;
       const ptsMap = entry.players_points || {};
       const starterIds = new Set(entry.starters || []);
@@ -657,6 +788,22 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId) {
   });
 
   return matchupsInWeek;
+}
+
+// Coloca o reserva na vaga do titular e acerta o total do time com os pontos
+// que o Sleeper deu a cada um
+function aplicaTrocas2026_(entry, lista) {
+  if (!lista || !lista.length) return entry;
+  const e = Object.assign({}, entry, { starters: (entry.starters || []).slice() });
+  const pts = entry.players_points || {};
+  let total = Number(entry.points || 0);
+  lista.forEach(t => {
+    if (e.starters[t.idx] !== t.saiId) return;
+    e.starters[t.idx] = t.entraId;
+    total += Number(pts[t.entraId] || 0) - Number(pts[t.saiId] || 0);
+  });
+  e.points = Number(total.toFixed(2));
+  return e;
 }
 
 function calculateOptimal2026(roster) {
