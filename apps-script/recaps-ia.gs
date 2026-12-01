@@ -644,8 +644,10 @@ function gerarRecapsDoPowerRanking(limite) {
 // antigos (gerarRecapsDaLiga, gerarRecapsDoPowerRanking, completarRecapsDaSemana,
 // materiaDaSemanaAutomatica e memeDaSemanaAutomatico) e cria dois:
 //   - terça às AUTO_HORA_SEMANAL h: começa a semana;
-//   - todo dia às AUTO_HORA_SEGURANCA h: rede de segurança (se algo parou, retoma;
-//     se está tudo pronto, só confere e sai em segundos).
+//   - todo dia às AUTO_HORA_SEGURANCA h e às AUTO_HORA_SEGURANCA_2 h: rede de
+//     segurança (se algo parou, retoma) e conferência do placar com o Sleeper
+//     (AutoSub aplicado depois da importação: ver placar-sleeper.gs). Se está
+//     tudo pronto e o placar bate, sai em segundos.
 // Não mexe no gatilho da rotina semanal (importação).
 //
 // Cada execução faz o que cabe em ~4,5 min e, se sobrar algo, se agenda de novo
@@ -667,6 +669,7 @@ function gerarRecapsDoPowerRanking(limite) {
 const AUTO_HANDLER = 'automacaoIADaSemana'
 const AUTO_HORA_SEMANAL = 4
 const AUTO_HORA_SEGURANCA = 9
+const AUTO_HORA_SEGURANCA_2 = 15   // 2ª conferência do dia (pega AutoSub/correção do Sleeper que saiu mais tarde)
 const AUTO_PRAZO_MS = 48 * 3600 * 1000
 const AUTO_TEMPO_MS = 4.5 * 60 * 1000              // não começa recap/nota novo depois disso
 const AUTO_FOLGA_TEXTO_LONGO_MS = 3 * 60 * 1000    // matéria/meme só começam com essa folga antes de 6 min
@@ -683,8 +686,9 @@ function instalaAutomacaoIA() {
   ;['AUTO_INICIO', 'AUTO_TENTATIVA', 'AUTO_RETRY_ID', 'AUTO_AVISO_IMPORTACAO', 'RECAP_RETRY_TRIGGER_ID', 'RECAP_TENTATIVAS'].forEach(k => props.deleteProperty(k))
   ScriptApp.newTrigger(AUTO_HANDLER).timeBased().onWeekDay(ScriptApp.WeekDay.TUESDAY).atHour(AUTO_HORA_SEMANAL).create()
   ScriptApp.newTrigger(AUTO_HANDLER).timeBased().everyDays(1).atHour(AUTO_HORA_SEGURANCA).create()
+  ScriptApp.newTrigger(AUTO_HANDLER).timeBased().everyDays(1).atHour(AUTO_HORA_SEGURANCA_2).create()
   Logger.log(`[AUTO] ${apagados.length} gatilho(s) antigo(s) apagado(s): ${apagados.map(t => t.getHandlerFunction()).join(', ') || 'nenhum'}.`)
-  Logger.log(`[AUTO] Criados: ${AUTO_HANDLER} toda terça às ${AUTO_HORA_SEMANAL}h e todo dia às ${AUTO_HORA_SEGURANCA}h (rede de segurança).`)
+  Logger.log(`[AUTO] Criados: ${AUTO_HANDLER} toda terça às ${AUTO_HORA_SEMANAL}h e todo dia às ${AUTO_HORA_SEGURANCA}h e às ${AUTO_HORA_SEGURANCA_2}h (rede de segurança e conferência do placar no Sleeper).`)
   Logger.log('[AUTO] Gatilhos do projeto agora: ' + ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction()).join(', '))
 }
 
@@ -755,6 +759,14 @@ function passoAuto_(t0) {
   const imp = semanaImportada_()
   if (!imp.ok) {
     return { feito: false, importacao: true, texto: imp.texto, espera: AUTO_ESPERA_IMPORTACAO_MS, motivo: 'esperando a rotina semanal' }
+  }
+
+  // 1b) O placar da planilha ainda bate com o Sleeper? (AutoSub aplicado depois
+  //     da importação, correção de pontos). Ver placar-sleeper.gs
+  if (typeof verificaPlacarDaSemana_ === 'function') {
+    const placar = verificaPlacarDaSemana_()
+    if (placar.reimportou) return { feito: false, texto: placar.texto, espera: AUTO_ESPERA_CONTINUA_MS, motivo: 'semana importada de novo; os textos seguem numa execução nova' }
+    if (placar.esperar) return { feito: false, texto: placar.texto, espera: AUTO_ESPERA_IMPORTACAO_MS, motivo: 'conferindo o Sleeper de novo' }
   }
 
   // 2) Recaps dos confrontos e 3) notas do Power Ranking
