@@ -53,7 +53,7 @@ Abas usadas pelo site: `CALENDAR`, `DRAFT_BOARD`, `DRAFT_NOTES`, `GAME_FACTS_ALL
 | `fotos-power-rankings.gs` | Fotos dos cards do Power Ranking (formulário e fotos automáticas da semana, pasta "Tapitas League - Fotos PR" no Drive, aba `PR_FOTOS`). |
 | `noticias-site.gs` | Avisa o site (`/api/news/refresh`) quando sai notícia nova. |
 | `lore-whatsapp.gs` | Sugere itens de LORE a partir da conversa exportada do grupo (com filtros de privacidade). |
-| `placar-sleeper.gs` | Rede de segurança: depois que o Sleeper fecha a semana, confere o placar da planilha com ele (correção de pontos, AutoSub anotado errado) e reimporta se mudou (cópia na aba `_BACKUP_PLACAR`), mantendo os textos onde nada mudou. Ferramentas: `auditaPlacaresSleeper()` (confere todas as semanas do Sleeper, resultado na aba `_AUDITORIA_PLACAR`), `corrigeSemanaAntiga(ano, semana)`, `corrigePlacarDaSemana()`, `diagnosticoAutoSub()`. |
+| `placar-sleeper.gs` | Rede de segurança: depois que o Sleeper fecha a semana, confere o placar da planilha com ele (correção de pontos, AutoSub anotado errado) e reimporta se mudou (cópia na aba `_BACKUP_PLACAR`), mantendo os textos onde nada mudou. Ferramentas: `auditaPlacaresSleeper()` (confere as semanas de 2025 e 2026, as temporadas jogadas no Sleeper; 2024 e antes foram no NFL.com/ESPN; resultado na aba `_AUDITORIA_PLACAR`), `corrigeSemanaAntiga(ano, semana)`, `corrigePlacarDaSemana()`, `diagnosticoAutoSub()`. |
 | `nomes-completos.gs`, `charge-teste.gs` | Utilitários de uso único ou testes. |
 
 Propriedades do script usadas: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODELOS`, `GEMINI_MODEL_RESERVA`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `LORE_SHEET_ID`, `PR_FOTOS_SHEET_ID`, `RECAP_TOKEN`, `SITE_URL` (mais alguns contadores internos de controle).

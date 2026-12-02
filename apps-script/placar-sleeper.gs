@@ -29,6 +29,9 @@
 
 const PLACAR_ABA_BACKUP = '_BACKUP_PLACAR'
 const PLACAR_ABA_AUDITORIA = '_AUDITORIA_PLACAR'
+// Temporadas jogadas de fato no Sleeper (2024 e antes foram no NFL.com/ESPN,
+// mesmo que o Sleeper liste uma liga de 2024 como "liga anterior")
+const PLACAR_TEMPORADAS_SLEEPER = [2025, 2026]
 // Posições fixas das colunas gravadas pela rotina (buildHorizontalRow2026)
 const PLACAR_COL_TIME = 2
 const PLACAR_COL_PF = 4
@@ -248,7 +251,7 @@ function ligasDoSleeper_() {
   for (let n = 0; id && id !== '0' && n < 8; n++) {
     const l = fetchSleeper2026(`/league/${id}`)
     if (!l) break
-    mapa[String(l.season)] = { id: String(id), fechada: Number(l.settings && l.settings.last_scored_leg) || 0 }
+    if (PLACAR_TEMPORADAS_SLEEPER.includes(Number(l.season))) mapa[String(l.season)] = { id: String(id), fechada: Number(l.settings && l.settings.last_scored_leg) || 0 }
     id = l.previous_league_id
   }
   return mapa
@@ -268,9 +271,7 @@ function auditaPlacaresSleeper() {
     if (!ligas[season]) return
     const rotulo = String(r[1]).replace(/^'/, '').trim()
     if (!/^\d+$/.test(rotulo)) { puladas.add(`${season} ${rotulo}`); return }
-    // Temporada atual: só as semanas que o Sleeper já fechou. Temporadas
-    // passadas estão encerradas (a liga arquivada pode informar 0 aqui)
-    if (Number(season) === CONFIG_2026.YEAR && Number(rotulo) > ligas[season].fechada) return
+    if (Number(rotulo) > ligas[season].fechada) return // o Sleeper ainda não fechou
     semanas.add(`${season}|${rotulo}`)
   })
   const ordem = Array.from(semanas).sort((a, b) => { const [sa, wa] = a.split('|').map(Number), [sb, wb] = b.split('|').map(Number); return sa - sb || wa - wb })
