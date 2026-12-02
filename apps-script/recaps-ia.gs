@@ -698,7 +698,10 @@ function completarRecapsDaSemana() {
 }
 
 function automacaoIADaSemana() {
-  const t0 = Date.now()
+  // Conta o tempo desde o INÍCIO DA EXECUÇÃO (o corte de 6 min do Google), não
+  // desde esta chamada: ela pode vir depois de outra coisa demorada na mesma
+  // execução (ex.: corrigePlacarDaSemana)
+  const t0 = EXECUCAO_INICIO_
   const props = PropertiesService.getScriptProperties()
   apagaRetentativaAuto_()
   // Duas execuções ao mesmo tempo (gatilho + você no botão): a segunda sai.
