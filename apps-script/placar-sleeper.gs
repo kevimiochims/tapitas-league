@@ -21,8 +21,10 @@
 //   auditaPlacaresSleeper()      → confere TODAS as semanas do Sleeper que estão
 //                                   na planilha (só lê; resultado na aba
 //                                   _AUDITORIA_PLACAR e no log).
-//   corrigeSemanaAntiga(ano, semana) → corrige uma semana antiga apontada pela
-//                                   auditoria (ex.: corrigeSemanaAntiga(2026, 9)).
+//   corrigeSemanasDaAuditoria()  → corrige todas as semanas que a auditoria
+//                                   apontou (aba _AUDITORIA_PLACAR).
+//   corrigeSemanaAntiga(ano, semana) → corrige uma semana só (chamada por outra
+//                                   função; o editor não passa parâmetros).
 //   diagnosticoAutoSub()         → mostra no log os campos que o Sleeper manda.
 // NÃO altera o rotina-semanal-2026.gs: só usa as funções dele.
 // =============================================================================
@@ -304,6 +306,23 @@ function auditaPlacaresSleeper() {
   if (puladas.size) Logger.log(`[AUDITORIA] Semanas com rótulo duplo (não conferidas): ${Array.from(puladas).join(', ')}`)
   if (semPar.size) Logger.log(`[AUDITORIA] Times da planilha que não casaram com o Sleeper pelo nome (não conferidos): ${Array.from(semPar).join(', ')}`)
   problemas.forEach(p => Logger.log(`[AUDITORIA] ${p}`))
+}
+
+// Corrige todas as semanas listadas na aba _AUDITORIA_PLACAR (rode depois da
+// auditoria). Semana que já bate com o Sleeper é pulada; se o tempo acabar,
+// rode de novo para continuar.
+function corrigeSemanasDaAuditoria() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PLACAR_ABA_AUDITORIA)
+  if (!sh || sh.getLastRow() < 2) { Logger.log('[CORREÇÃO] A aba _AUDITORIA_PLACAR está vazia: rode auditaPlacaresSleeper() antes.'); return }
+  const semanas = Array.from(new Set(sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().map(r => `${parseInt(r[0])}|${parseInt(r[1])}`)))
+  const inicio = Date.now()
+  for (const k of semanas) {
+    if (Date.now() - inicio > 3.5 * 60 * 1000) { Logger.log('[CORREÇÃO] Tempo quase no limite: rode corrigeSemanasDaAuditoria() de novo para continuar.'); return }
+    const [ano, semana] = k.split('|').map(Number)
+    Logger.log(`[CORREÇÃO] ${ano} semana ${semana}...`)
+    corrigeSemanaAntiga(ano, semana)
+  }
+  Logger.log('[CORREÇÃO] Semanas da auditoria corrigidas. Os textos apagados são reescritos pela automação em 1 a 2 minutos.')
 }
 
 // Corrige uma semana antiga apontada pela auditoria: atualiza, nas próprias
