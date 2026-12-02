@@ -267,6 +267,24 @@ function mesmoNome2026_(a, b) {
   return curto(a) === curto(b);
 }
 
+// Na coluna Time da aba AUTOSUB vale o nome completo ou a sigla do site
+const SIGLAS_TIMES_2026 = {
+  'HOW': 'Howmuch', 'MEG': 'I am Megatron', 'MON': 'Moneyball', 'O&R': 'Ocupa e Resiste', 'OR': 'Ocupa e Resiste',
+  'OLD': 'OldBrady', 'PAT': 'Patrolao Squad', 'PEQ': 'Pequers Verde', 'PEY': 'Peytao da Massa',
+  'SET': 'Rincao Settlers', 'HLE': 'H-Lera do Mahl',
+};
+function mesmoTime2026_(celula, time) {
+  const v = String(celula || '').trim();
+  const nome = SIGLAS_TIMES_2026[v.toUpperCase()] || v;
+  return normNome2026_(nome) === normNome2026_(time);
+}
+
+// Cria a aba AUTOSUB (rode uma vez; se ela já existe, não faz nada)
+function criaAbaAutoSub() {
+  leAbaAutoSub2026_(CONFIG_2026.YEAR, 0);
+  Logger.log(`[AUTOSUB] Aba ${ABA_AUTOSUB_2026} pronta. Preencha só quando um titular não jogar: Season, Week, Time (nome ou sigla: MON, PEY, O&R...), Sai, Entra ("nenhum" se o GM não marcou reserva).`);
+}
+
 function semanaProntaParaImportar2026_(week, playerDict) {
   const liga = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}`);
   const fechada = Number(liga && liga.settings && liga.settings.last_scored_leg);
@@ -290,7 +308,7 @@ function semanaProntaParaImportar2026_(week, playerDict) {
     titulares.forEach((pid, idx) => {
       if (!pid || pid === '0' || jogou(pid)) return;
       const sai = nome(pid);
-      const linha = anotadas.find(a => normNome2026_(a.time) === normNome2026_(time) && mesmoNome2026_(a.sai, sai));
+      const linha = anotadas.find(a => mesmoTime2026_(a.time, time) && mesmoNome2026_(a.sai, sai));
       if (!linha) { pendentes.push(`${time}: ${sai} não jogou`); return; }
       if (/^(nenhum|nenhuma|nao|não|-|—)$/i.test(String(linha.entra).trim())) { aplicadas.push(`${time}: ${sai} sem reserva`); return; }
       const entraId = (m.players || []).find(p => titulares.indexOf(p) < 0 && mesmoNome2026_(linha.entra, nome(p)));
