@@ -234,7 +234,11 @@ function corrigePlacarDaSemana() {
   if (!c.diferencas.length) { Logger.log(`[PLACAR] Semana ${semana}: a planilha já bate com o Sleeper.`); return }
   Logger.log(`[PLACAR] Diferenças:\n  ${c.diferencas.join('\n  ')}`)
   const r = reimportaSemana_(CONFIG_2026.YEAR, semana)
-  if (r.ok && typeof automacaoIADaSemana === 'function') automacaoIADaSemana()
+  // Os textos ficam para uma execução nova (com os 6 min inteiros), daqui a ~1 min
+  if (r.ok && typeof agendaAuto_ === 'function') {
+    agendaAuto_(60 * 1000)
+    Logger.log('[PLACAR] A automação de IA reescreve os textos numa execução nova, em 1 a 2 minutos.')
+  }
 }
 
 // Ligas do Sleeper por temporada, seguindo a liga anterior (2026 → 2025 → ...)
