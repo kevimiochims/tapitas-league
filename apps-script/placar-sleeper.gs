@@ -268,7 +268,9 @@ function auditaPlacaresSleeper() {
     if (!ligas[season]) return
     const rotulo = String(r[1]).replace(/^'/, '').trim()
     if (!/^\d+$/.test(rotulo)) { puladas.add(`${season} ${rotulo}`); return }
-    if (Number(rotulo) > ligas[season].fechada) return // o Sleeper ainda não fechou
+    // Temporada atual: só as semanas que o Sleeper já fechou. Temporadas
+    // passadas estão encerradas (a liga arquivada pode informar 0 aqui)
+    if (Number(season) === CONFIG_2026.YEAR && Number(rotulo) > ligas[season].fechada) return
     semanas.add(`${season}|${rotulo}`)
   })
   const ordem = Array.from(semanas).sort((a, b) => { const [sa, wa] = a.split('|').map(Number), [sb, wb] = b.split('|').map(Number); return sa - sb || wa - wb })
@@ -293,7 +295,11 @@ function auditaPlacaresSleeper() {
   sh.getRange(1, 1, linhas.length, linhas[0].length).setValues(linhas)
   sh.getRange(1, 1, 1, linhas[0].length).setFontWeight('bold')
   const n = linhas.length - 1
-  Logger.log(`[AUDITORIA] ${conferidas} semana(s) conferida(s). ${n ? `${n / 2} confronto(s) com placar diferente do Sleeper (detalhes na aba ${PLACAR_ABA_AUDITORIA}):\n  ` + linhas.slice(1).map(r => `${r[0]} W${r[1]} ${r[2]}: ${r[4]} x ${r[5]}${r[8] === 'SIM' ? ' (MUDA O VENCEDOR)' : ''}`).join('\n  ') : 'Tudo bate com o Sleeper.'}`)
+  const confrontos = new Set(linhas.slice(1).map(r => `${r[0]}|${r[1]}|${[r[2], r[3]].sort().join('|')}`)).size
+  const porTemporada = {}
+  ordem.slice(0, conferidas).forEach(k => { const t = k.split('|')[0]; porTemporada[t] = (porTemporada[t] || 0) + 1 })
+  Logger.log(`[AUDITORIA] Semanas conferidas por temporada: ${Object.keys(porTemporada).map(t => `${t}: ${porTemporada[t]}`).join(', ') || 'nenhuma'}.`)
+  Logger.log(`[AUDITORIA] ${conferidas} semana(s) conferida(s). ${n ? `${confrontos} confronto(s) com placar diferente do Sleeper (detalhes na aba ${PLACAR_ABA_AUDITORIA}):\n  ` + linhas.slice(1).map(r => `${r[0]} W${r[1]} ${r[2]}: ${r[4]} x ${r[5]}${r[8] === 'SIM' ? ' (MUDA O VENCEDOR)' : ''}`).join('\n  ') : 'Tudo bate com o Sleeper.'}`)
   if (puladas.size) Logger.log(`[AUDITORIA] Semanas com rótulo duplo (não conferidas): ${Array.from(puladas).join(', ')}`)
   if (semPar.size) Logger.log(`[AUDITORIA] Times da planilha que não casaram com o Sleeper pelo nome (não conferidos): ${Array.from(semPar).join(', ')}`)
   problemas.forEach(p => Logger.log(`[AUDITORIA] ${p}`))
@@ -353,6 +359,8 @@ function corrigeSemanaAntiga(ano, semana) {
     '\n\nRecap e nota desses confrontos foram apagados: a automação de IA reescreve. A matéria daquela rodada não é alterada.'
   Logger.log(`[CORREÇÃO] ${msg}`)
   avisaPlacar_(`Tapitas: ${ano} semana ${semana} corrigida`, msg)
+  // Os textos apagados são reescritos numa execução nova, daqui a ~1 min
+  if (typeof agendaAuto_ === 'function') agendaAuto_(60 * 1000)
 }
 
 // Mostra no log o que o Sleeper informa sobre os titulares zerados e todos os
