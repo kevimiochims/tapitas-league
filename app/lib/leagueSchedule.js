@@ -5,7 +5,7 @@ import { getNflState, getSleeperPlayers } from './sleeper'
 import { getScoreboard } from './espn'
 import { isWeekFinal } from './nflCalendar'
 import { getLivePoints, getProjectedPoints } from './liveStats'
-import { CONSOLATION_FORMAT_SINCE, consolationGames, consolationSeeds, pointsByRoster, seedsFromSheet } from './consolation'
+import { CONSOLATION_FORMAT_SINCE, consolationGames, consolationSeeds, playoffGameType, pointsByRoster, seedsFromSheet } from './consolation'
 
 // Calendário e placares da Tapitas League por semana.
 // - Semanas já registradas na planilha (GAME_FACTS_ALL): placar final da planilha.
@@ -113,14 +113,17 @@ export function getSleeperWeek(week) {
       .filter(([, teams]) => teams.length === 2)
       .map(([matchupId, teams]) => ({ matchupId, week: String(week), gameType: null, teams }))
     // Consolação do formato novo: os jogos do Sleeper com esses 4 times saem e
-    // entram os da regra (app/lib/consolation.js)
+    // entram os da regra (app/lib/consolation.js). Os de playoff ficam como o
+    // Sleeper mandou, só ganham o nome (Wild Card, Conf Finals...).
     const plan = await getConsolationPlan(info, week, teamByRoster).catch(err => { console.error('[consolation]', err.message); return null })
     if (plan) {
       const inConsolation = new Set(plan.seeds)
-      games = games.filter(g => !g.teams.some(t => inConsolation.has(String(t.rosterId))))
+      games = games
+        .filter(g => !g.teams.some(t => inConsolation.has(String(t.rosterId))))
+        .map(g => ({ ...g, gameType: playoffGameType(plan.round, g.matchupId), gameStage: 'Playoffs' }))
       plan.games.forEach((g, k) => {
         const teams = g.teams.map(id => byRoster.get(id))
-        if (teams.every(Boolean)) games.push({ matchupId: `C${k + 1}`, week: String(week), gameType: g.gameType, teams })
+        if (teams.every(Boolean)) games.push({ matchupId: `C${k + 1}`, week: String(week), gameType: g.gameType, gameStage: 'Consolation', teams })
       })
     }
     return games
@@ -135,23 +138,29 @@ async function getConsolationPlan(info, week, teamByRoster) {
   if (!season || season < CONSOLATION_FORMAT_SINCE || !start) return null
   const round = week - start
   if (round < 0 || round > 2) return null
-  const seeds = await getConsolationSeeds(season, teamByRoster)
+  const seeds = await getConsolationSeeds(season, teamByRoster, start)
   if (!seeds) return null
   const earlier = await Promise.all(Array.from({ length: round }, (_, k) =>
     cached(`sleeper:matchups-raw:${start + k}`, 600, () => fetchJson(`${BASE}/matchups/${start + k}`))))
   const games = consolationGames(seeds, round, earlier.map(pointsByRoster))
-  return games ? { seeds, games } : null
+  return games ? { seeds, games, round } : null
 }
 
-function getConsolationSeeds(season, teamByRoster) {
-  return cached(`league:consolation-seeds:${season}`, 900, async () => {
+// Seeds 7 a 10: aba CONSOLACAO (se tiver linhas da temporada) ou os jogos da
+// semana 15 no Sleeper (ajustados pelo comissário), ou a campanha
+function getConsolationSeeds(season, teamByRoster, start) {
+  return cached(`league:consolation-seeds:${season}`, 600, async () => {
     // Aba que talvez não exista: falha vira "sem aba" (e fica guardada)
     const rows = await getSheetRows('CONSOLACAO').catch(() => [])
     const rosterByTeam = new Map(Array.from(teamByRoster).map(([id, team]) => [team, id]))
     const fromSheet = seedsFromSheet(rows, season, rosterByTeam)
     if (fromSheet) return fromSheet
-    const [rosters, bracket] = await Promise.all([fetchJson(`${BASE}/rosters`), fetchJson(`${BASE}/winners_bracket`)])
-    return consolationSeeds(rosters, bracket)
+    const [rosters, bracket, firstWeek] = await Promise.all([
+      fetchJson(`${BASE}/rosters`),
+      fetchJson(`${BASE}/winners_bracket`),
+      fetchJson(`${BASE}/matchups/${start}`),
+    ])
+    return consolationSeeds(rosters, bracket, firstWeek)?.seeds || null
   })
 }
 
@@ -250,6 +259,9 @@ export function getSleeperSeasonRows() {
     const season = info.season
     if (!season) return []
     const lastRegular = info.playoffWeekStart ? info.playoffWeekStart - 1 : 17
+    // Playoffs e consolação (3 semanas depois da temporada regular) também
+    // aparecem ao vivo, como as outras semanas
+    const lastSeasonWeek = info.playoffWeekStart ? info.playoffWeekStart + 2 : 17
     const currentWeek = state?.seasonType === 'regular' ? state.week : state?.seasonType === 'pre' ? 1 : null
     // Semana em destaque com jogo da NFL ainda por jogar: segue ao vivo pelo
     // Sleeper mesmo que já tenha linhas na planilha (a página Matchups dá
@@ -270,7 +282,7 @@ export function getSleeperSeasonRows() {
     const weeks = []
     // Só até a semana em andamento: semanas futuras não entram (nada de 0 a 0
     // no game log nem confrontos que ainda não aconteceram)
-    const lastWeek = Math.min(lastRegular, currentWeek || 0)
+    const lastWeek = Math.min(lastSeasonWeek, currentWeek || 0)
     for (let week = startWeek; week <= lastWeek; week++) if (!inSheet.has(week)) weeks.push(week)
     const allMatchups = await Promise.all(weeks.map(w => getSleeperWeek(w).catch(() => [])))
     const isLive = currentWeek && weeks.includes(currentWeek) ? await getLiveStarterCheck() : () => false
@@ -304,8 +316,8 @@ export function getSleeperSeasonRows() {
             PF: br(t.score),
             PA: br(opp.score),
             Result: status === 'final' && (t.score || opp.score) ? (t.score > opp.score ? 'W' : t.score < opp.score ? 'L' : 'T') : '',
-            GameType: 'Regular Season',
-            GameStage: 'Regular Season',
+            GameType: week > lastRegular ? m.gameType || 'Playoffs Matchup' : 'Regular Season',
+            GameStage: week > lastRegular ? m.gameStage || 'Playoffs' : 'Regular Season',
             Status: status,
             Source: 'sleeper',
             ProjPF: br(t.projected),

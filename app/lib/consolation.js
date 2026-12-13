@@ -1,7 +1,6 @@
 // Consolação da Tapitas League (formato novo, desde 2026). O Sleeper só deixa
-// duas semanas de consolação, então os jogos são montados por esta regra, a
-// partir dos 4 times fora dos playoffs (seeds 7 a 10) e dos pontos de cada
-// time no Sleeper (ele pontua todo mundo, mesmo quem está sem jogo):
+// duas semanas de consolação; a liga usa três, com os 4 times fora dos
+// playoffs (seeds 7 a 10):
 //
 //   1ª semana de playoff (15): 7º x 8º → vencedor termina em 7º  ("7th Place")
 //                              9º x 10º → perdedor vai pro Unicórnio Bowl
@@ -11,7 +10,18 @@
 //   3ª semana (17): perdedor do 9x10 x perdedor do jogo do 8º → perdedor é o
 //                   Unicórnio (10º), vencedor o 9º ("Unicórnio")
 //
+// De onde vêm os jogos:
+// - Semana 15: dos confrontos do Sleeper (o comissário ajusta no app). Se o
+//   Sleeper ainda estiver com o bracket padrão dele (7º x 10º e 8º x 9º), vale
+//   a campanha (vitórias, depois pontos feitos). A aba CONSOLACAO, se tiver
+//   linhas da temporada, manda em tudo.
+// - Semanas 16 e 17: pela regra, com os pontos de cada time no Sleeper (ele
+//   pontua todo mundo, mesmo sem jogo). O jogo certo da semana 16 bate com o
+//   que o comissário colocar no app; o outro jogo do Sleeper é ignorado.
 // Empate: avança o time de seed melhor.
+//
+// Os playoffs não passam por aqui: confrontos e folgas são os do Sleeper; só
+// o nome do jogo sai do matchup_id (playoffGameType).
 //
 // A MESMA regra está no Apps Script (apps-script/rotina-semanal-2026.gs,
 // "CONSOLAÇÃO"). Mudou aqui, mude lá. scripts/test-consolation.mjs confere as
@@ -35,10 +45,10 @@ export function winnersBracketTeams(bracket) {
   return ids
 }
 
-// Seeds 7 a 10: os times fora do bracket principal, pela campanha da
-// temporada regular (vitórias, empate vale meia, depois pontos feitos), como o
-// Sleeper ordena. Devolve 4 roster_id (texto) do 7º ao 10º, ou null.
-export function consolationSeeds(rosters, winnersBracket) {
+// Times fora do bracket principal pela campanha da temporada regular
+// (vitórias, empate vale meia, depois pontos feitos), como o Sleeper ordena.
+// Devolve 4 roster_id (texto), do melhor ao pior, ou null.
+export function consolationByRecord(rosters, winnersBracket) {
   const inPlayoffs = winnersBracketTeams(winnersBracket)
   if (!inPlayoffs.size) return null
   const out = (Array.isArray(rosters) ? rosters : [])
@@ -54,6 +64,45 @@ export function consolationSeeds(rosters, winnersBracket) {
     .sort((a, b) => b.wins - a.wins || b.pf - a.pf || Number(a.id) - Number(b.id))
     .map(r => r.id)
   return out.length === 4 ? out : null
+}
+
+// Seeds 7 a 10 [7º, 8º, 9º, 10º]. firstWeekEntries: confrontos do Sleeper da
+// 1ª semana de playoff. Se o Sleeper tem dois jogos entre esses 4 times e não
+// é o padrão dele (melhor x pior), os jogos dele valem: o jogo do melhor
+// time é o 7x8. Devolve { seeds, source: 'sleeper' | 'record' } ou null.
+export function consolationSeeds(rosters, winnersBracket, firstWeekEntries) {
+  const byRecord = consolationByRecord(rosters, winnersBracket)
+  if (!byRecord) return null
+  const rank = id => byRecord.indexOf(id)
+  const groups = new Map()
+  ;(Array.isArray(firstWeekEntries) ? firstWeekEntries : []).forEach(e => {
+    const id = String(e?.roster_id)
+    if (e?.matchup_id == null || rank(id) < 0) return
+    if (!groups.has(e.matchup_id)) groups.set(e.matchup_id, [])
+    groups.get(e.matchup_id).push(id)
+  })
+  const pairs = Array.from(groups.values()).filter(p => p.length === 2)
+  if (pairs.length === 2) {
+    const [best, , , worst] = byRecord
+    const top = pairs.find(p => p.includes(best))
+    if (top && !top.includes(worst)) {
+      const other = pairs.find(p => p !== top)
+      const ord = p => [...p].sort((a, b) => rank(a) - rank(b))
+      return { seeds: [...ord(top), ...ord(other)], source: 'sleeper' }
+    }
+  }
+  return { seeds: byRecord, source: 'record' }
+}
+
+// Nome do jogo de playoff pelo matchup_id do Sleeper (rodada 0, 1, 2 =
+// semanas 15, 16, 17), igual à importação. null = jogo que não vale.
+export function playoffGameType(round, matchupId) {
+  const names = {
+    0: { 1: 'Wild Card', 2: 'Wild Card' },
+    1: { 1: 'Conf Finals', 2: 'Conf Finals', 3: '5th Place' },
+    2: { 1: 'Tapitas Bowl', 2: '3rd Place' },
+  }[round] || {}
+  return names[Number(matchupId)] || null
 }
 
 // Aba CONSOLACAO da planilha (Season | Seed | Time), preenchida pelo Apps

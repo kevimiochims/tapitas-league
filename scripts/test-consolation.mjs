@@ -15,12 +15,22 @@ import path from 'node:path'
 import vm from 'node:vm'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { consolationGames, consolationSeeds, pointsByRoster, seedsFromSheet } from '../app/lib/consolation.js'
+import { consolationGames, consolationSeeds, playoffGameType, pointsByRoster, seedsFromSheet } from '../app/lib/consolation.js'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const FIX = path.join(root, 'scripts/test-fixtures/sleeper-2025')
 const LEAGUE_2025 = '1249936175641149440'
 const load = f => JSON.parse(fs.readFileSync(path.join(FIX, f), 'utf8'))
+
+// Semana 15 de 2025 como se o comissário tivesse mudado os jogos da
+// consolação no app: pares [[a, b], [c, d]] (roster_id)
+function week15With(pairs) {
+  const entries = load('matchups_15.json')
+  const consolation = pairs.flat().map(String)
+  const mid = {}
+  pairs.forEach(([a, b], k) => { mid[a] = 4 + k; mid[b] = 4 + k })
+  return entries.map(e => (consolation.includes(String(e.roster_id)) ? { ...e, matchup_id: mid[e.roster_id] } : e))
+}
 
 const NAMES = {
   1: 'Peytao da Massa', 2: 'Ocupa e Resiste', 3: 'Patrolao Squad', 4: 'Howmuch', 5: 'Rincao Settlers',
@@ -49,9 +59,26 @@ const check = (label, fn) => {
 
 // ---------------------------------------------------------------------------
 console.log('\n1) Site: app/lib/consolation.js')
-const seeds = consolationSeeds(load('rosters.json'), load('winners_bracket.json'))
+const rosters = load('rosters.json'), bracket = load('winners_bracket.json')
+// Em 2025 o Sleeper ficou no padrão dele (Pequers x O&R, Howmuch x Peytao)
+const fromSleeper2025 = consolationSeeds(rosters, bracket, load('matchups_15.json'))
+const seeds = fromSleeper2025?.seeds
 const pts = [15, 16].map(w => pointsByRoster(load(`matchups_${w}.json`)))
-check(`seeds 7–10 = ${seeds?.map(name).join(', ')}`, () => assert.deepEqual(seeds, EXPECTED.seeds))
+check(`Sleeper no padrão (7x10, 8x9): vale a campanha → seeds 7–10 = ${seeds?.map(name).join(', ')}`, () => {
+  assert.deepEqual(seeds, EXPECTED.seeds)
+  assert.equal(fromSleeper2025.source, 'record')
+})
+check('Sleeper ajustado pelo comissário (7x8, 9x10): vale o Sleeper, mesmos seeds', () => {
+  assert.deepEqual(consolationSeeds(rosters, bracket, week15With([[7, 4], [1, 2]])), { seeds: EXPECTED.seeds, source: 'sleeper' })
+})
+check('comissário pôs Pequers x Peytao e Howmuch x O&R: vale o Sleeper (Pequers x Peytao é o 7th Place)', () => {
+  assert.deepEqual(consolationSeeds(rosters, bracket, week15With([[1, 7], [2, 4]])), { seeds: ['7', '1', '4', '2'], source: 'sleeper' })
+})
+check('playoffs: nome do jogo pelo matchup_id do Sleeper', () => {
+  assert.deepEqual([playoffGameType(0, 1), playoffGameType(0, 2), playoffGameType(0, 4)], ['Wild Card', 'Wild Card', null])
+  assert.deepEqual([playoffGameType(1, 1), playoffGameType(1, 3), playoffGameType(1, 5)], ['Conf Finals', '5th Place', null])
+  assert.deepEqual([playoffGameType(2, 1), playoffGameType(2, 2)], ['Tapitas Bowl', '3rd Place'])
+})
 ;[15, 16, 17].forEach((w, round) => {
   const games = consolationGames(seeds, round, pts)
   check(`W${w}: ${games.map(g => `${g.gameType}: ${g.teams.map(name).join(' x ')}`).join('; ')}`, () => assert.deepEqual(games, EXPECTED[w]))
@@ -97,7 +124,7 @@ function makeSheet(name, rows = []) {
   return sheet
 }
 
-function runAppsScript({ leagueOverrides = {} } = {}) {
+function runAppsScript({ leagueOverrides = {}, week15 = null } = {}) {
   const sheets = new Map()
   const players = load('players.json')
   sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'name', 'full_name', 'position'],
@@ -114,7 +141,7 @@ function runAppsScript({ leagueOverrides = {} } = {}) {
     let m
     if (p === `/league/${LEAGUE_2025}`) { const l = load('league.json'); l.settings = { ...l.settings, ...leagueOverrides }; return l }
     if ((m = p.match(/^\/league\/\d+\/(rosters|winners_bracket|losers_bracket)$/))) return load(`${m[1]}.json`)
-    if ((m = p.match(/^\/league\/\d+\/matchups\/(\d+)$/))) return load(`matchups_${m[1]}.json`)
+    if ((m = p.match(/^\/league\/\d+\/matchups\/(\d+)$/))) return m[1] === '15' && week15 ? week15 : load(`matchups_${m[1]}.json`)
     if ((m = p.match(/^\/stats\/nfl\/regular\/2025\/(\d+)$/))) return load(`stats_${m[1]}.json`)
     if (p === '/state/nfl') return { week: 18, season: '2025' }
     throw new Error(`sem resposta salva para ${p}`)
@@ -193,10 +220,8 @@ check('semana 17: Tapitas Bowl + 3rd Place + Unicórnio (Peytao 154,70 x 143,44 
   assert.equal(uni[5], 143.44)
   assert.equal(uni[8], 'Consolation')
 })
-check('aba CONSOLACAO criada com os seeds 7–10', () => {
-  const sh = gs.sheets.get('CONSOLACAO')
-  assert.ok(sh, 'aba não criada')
-  assert.deepEqual(sh.data, [['Season', 'Seed', 'Time'], [2025, 7, 'Pequers Verde'], [2025, 8, 'Howmuch'], [2025, 9, 'Peytao da Massa'], [2025, 10, 'Ocupa e Resiste']])
+check('aba CONSOLACAO fica vazia (só para corrigir na mão)', () => {
+  assert.deepEqual(gs.sheets.get('CONSOLACAO').data, [['Season', 'Seed', 'Time']])
 })
 check('site e Apps Script montam os mesmos jogos', () => {
   ;[15, 16, 17].forEach((w, round) => {
@@ -208,7 +233,28 @@ check('site e Apps Script montam os mesmos jogos', () => {
 check('nenhum e-mail de erro', () => assert.deepEqual(gs.mails, []))
 
 // ---------------------------------------------------------------------------
-console.log('\n3) Aba CONSOLACAO editada na mão manda nos seeds')
+console.log('\n3) Jogos ajustados pelo comissário no Sleeper')
+const commish = runAppsScript({ week15: week15With([[1, 7], [2, 4]]) })
+;[15, 16, 17].forEach(w => {
+  commish.context.__importa(w)
+  gamesOf(commish.sheets, w).filter((r, i) => i % 2 === 0 && r[8] === 'Consolation').forEach(r => console.log(`    W${w} ${fmt(r)}`))
+})
+check('W15 Pequers x Peytao (7th Place) e Howmuch x O&R, como no Sleeper', () => {
+  assert.deepEqual(gamesOf(commish.sheets, 15).filter(r => r[9] === '7th Place').map(r => r[2]).sort(), ['Pequers Verde', 'Peytao da Massa'])
+  assert.deepEqual(gamesOf(commish.sheets, 15).filter(r => r[9] === 'Consolation Bracket').map(r => r[2]).sort(), ['Howmuch', 'Ocupa e Resiste'])
+})
+check('W16 e W17 seguem a regra a partir desses jogos', () => {
+  // W15: Pequers 125,76 x 134,00 Peytao → Pequers perde; Howmuch 120,00 x 207,84 O&R → Howmuch perde
+  // W16 8th Place: Pequers x O&R; W17 Unicórnio: Howmuch x perdedor do 8th Place
+  const g16 = gamesOf(commish.sheets, 16).filter(r => r[9] === '8th Place').map(r => r[2]).sort()
+  assert.deepEqual(g16, ['Ocupa e Resiste', 'Pequers Verde'])
+  const g17 = gamesOf(commish.sheets, 17).filter(r => r[9] === 'Unicórnio').map(r => r[2]).sort()
+  assert.equal(g17.length, 2)
+  assert.ok(g17.includes('Howmuch'))
+})
+
+// ---------------------------------------------------------------------------
+console.log('\n4) Aba CONSOLACAO editada na mão manda nos seeds')
 const manual = runAppsScript()
 manual.sheets.set('CONSOLACAO', makeSheet('CONSOLACAO', [['Season', 'Seed', 'Time'], [2025, 7, 'PEY'], [2025, 8, 'HOW'], [2025, 9, 'PEQ'], [2025, 10, 'O&R']]))
 manual.context.__importa(15)
@@ -228,7 +274,7 @@ check('aba errada: não importa e avisa por e-mail uma vez só', () => {
 })
 
 // ---------------------------------------------------------------------------
-console.log('\n4) Espera do AutoSub: só os times com jogo gravado contam')
+console.log('\n5) Espera do AutoSub: só os times com jogo gravado contam')
 const waiting = runAppsScript({ leagueOverrides: { last_scored_leg: 16 } })
 ;[15, 16, 17].forEach(w => {
   waiting.context.__week = w

@@ -865,11 +865,17 @@ function rotuloDoJogo2026_(week, match) {
 // Empate: avança o time de seed melhor. O que o Sleeper mostrar na consolação
 // é ignorado (inclusive o jogo extra da semana 16).
 //
-// Seeds: aba CONSOLACAO (Season | Seed | Time). Se não houver linhas da
-// temporada, saem da campanha da temporada regular no Sleeper (vitórias,
-// depois pontos feitos, entre os times fora do bracket principal) e são
-// gravadas na aba quando a temporada regular fecha. Para corrigir, edite a aba
-// (Time = nome da franquia ou sigla: MON, PEY, O&R...).
+// De onde vêm os jogos:
+//   - semana 15: dos confrontos do Sleeper entre esses 4 times (você ajusta
+//     como comissário). Se o Sleeper ainda estiver no padrão dele (7º x 10º e
+//     8º x 9º), vale a campanha (vitórias, depois pontos feitos);
+//   - semanas 16 e 17: pela regra, com os pontos do Sleeper (ele pontua todo
+//     mundo, mesmo sem jogo). Na 16 o jogo certo é o que você colocar no app;
+//     o outro jogo do Sleeper é ignorado. Na 17 não há jogo no app.
+//   - a aba CONSOLACAO (Season | Seed | Time), se tiver linhas da temporada,
+//     manda em tudo (Time = nome da franquia ou sigla: MON, PEY, O&R...). Ela
+//     fica vazia: só preencha para corrigir algo.
+// Os playoffs não mudam: confrontos e folgas são os do Sleeper.
 //
 // A mesma regra está no site (app/lib/consolation.js). Teste com os dados de
 // 2025: node scripts/test-consolation.mjs
@@ -953,21 +959,37 @@ function sementesConsolacao2026_(ano, leagueId, liga) {
 
   const rosters = fetchSleeper2026(`/league/${leagueId}/rosters`);
   const bracket = fetchSleeper2026(`/league/${leagueId}/winners_bracket`);
-  if (!rosters || !bracket) return { erro: 'não consegui ler os elencos ou o bracket no Sleeper' };
-  const seeds = sementesPelaCampanha2026_(rosters, bracket);
-  if (!seeds) return { erro: 'o Sleeper não tem exatamente 4 times fora do bracket principal' };
-  // Só grava quando a temporada regular já fechou (antes disso a campanha muda)
-  if (Number(liga.settings.last_scored_leg) >= CONFIG_2026.LAST_REG_SEASON_WEEK) {
-    const novas = seeds.map((id, k) => [ano, 7 + k, nomeDoRoster2026_(id)]);
-    sh.getRange(sh.getLastRow() + 1, 1, novas.length, 3).setValues(novas);
-    Logger.log(`[CONSOLAÇÃO] Seeds 7–10 de ${ano} gravados na aba ${ABA_CONSOLACAO_2026}: ${seeds.map(nomeDoRoster2026_).join(', ')}.`);
+  const inicio = Number(liga.settings.playoff_week_start) || CONFIG_2026.LAST_REG_SEASON_WEEK + 1;
+  const primeira = fetchSleeper2026(`/league/${leagueId}/matchups/${inicio}`);
+  if (!rosters || !bracket || !primeira) return { erro: 'não consegui ler os elencos, o bracket ou os confrontos da semana 15 no Sleeper' };
+  const campanha = consolacaoPelaCampanha2026_(rosters, bracket);
+  if (!campanha) return { erro: 'o Sleeper não tem exatamente 4 times fora do bracket principal' };
+
+  // Jogos da semana 15 no Sleeper entre esses 4 times (o comissário ajusta no
+  // app). Se for o padrão do Sleeper (melhor x pior), vale a campanha.
+  const rank = id => campanha.indexOf(id);
+  const porMid = {};
+  primeira.forEach(e => {
+    const id = String(e.roster_id);
+    if (!e.matchup_id || rank(id) < 0) return;
+    (porMid[e.matchup_id] = porMid[e.matchup_id] || []).push(id);
+  });
+  const pares = Object.keys(porMid).map(k => porMid[k]).filter(p => p.length === 2);
+  if (pares.length === 2) {
+    const topo = pares.find(p => p.indexOf(campanha[0]) >= 0);
+    if (topo && topo.indexOf(campanha[3]) < 0) {
+      const outro = pares.find(p => p !== topo);
+      const ordena = p => p.slice().sort((a, b) => rank(a) - rank(b));
+      return { seeds: ordena(topo).concat(ordena(outro)), origem: 'jogos da semana 15 no Sleeper' };
+    }
+    Logger.log(`[CONSOLAÇÃO] Semana ${inicio} no Sleeper ainda está no padrão dele (${pares.map(p => p.map(nomeDoRoster2026_).join(' x ')).join('; ')}): uso a campanha.`);
   }
-  return { seeds, origem: 'campanha no Sleeper' };
+  return { seeds: campanha, origem: 'campanha da temporada regular' };
 }
 
 // Fora do bracket principal, ordenados por vitórias (empate vale meia) e
 // pontos feitos, como o Sleeper faz
-function sementesPelaCampanha2026_(rosters, bracket) {
+function consolacaoPelaCampanha2026_(rosters, bracket) {
   const noBracket = new Set();
   bracket.forEach(m => {
     if (m.t1 != null && !m.t1_from) noBracket.add(String(m.t1));
