@@ -232,6 +232,13 @@ check('site e Apps Script montam os mesmos jogos', () => {
 })
 check('nenhum e-mail de erro', () => assert.deepEqual(gs.mails, []))
 
+const early = runAppsScript()
+early.context.criaAbaConsolacao()
+check('criaAbaConsolacao(): cria a aba vazia antes dos playoffs e mostra os seeds no log', () => {
+  assert.deepEqual(early.sheets.get('CONSOLACAO').data, [['Season', 'Seed', 'Time']])
+  assert.ok(early.logs.some(l => l.includes('Seeds 7–10 agora') && l.includes('Pequers Verde, Howmuch, Peytao da Massa, Ocupa e Resiste')), early.logs.join('\n'))
+})
+
 // ---------------------------------------------------------------------------
 console.log('\n3) Jogos ajustados pelo comissário no Sleeper')
 const commish = runAppsScript({ week15: week15With([[1, 7], [2, 4]]) })

@@ -874,7 +874,8 @@ function rotuloDoJogo2026_(week, match) {
 //     o outro jogo do Sleeper é ignorado. Na 17 não há jogo no app.
 //   - a aba CONSOLACAO (Season | Seed | Time), se tiver linhas da temporada,
 //     manda em tudo (Time = nome da franquia ou sigla: MON, PEY, O&R...). Ela
-//     fica vazia: só preencha para corrigir algo.
+//     fica vazia: só preencha para corrigir algo. Para criá-la antes dos
+//     playoffs, rode criaAbaConsolacao() uma vez.
 // Os playoffs não mudam: confrontos e folgas são os do Sleeper.
 //
 // A mesma regra está no site (app/lib/consolation.js). Teste com os dados de
@@ -883,6 +884,32 @@ function rotuloDoJogo2026_(week, match) {
 const CONSOLACAO_NOVA_DESDE_2026 = 2026;
 const ABA_CONSOLACAO_2026 = 'CONSOLACAO';
 const PLANOS_CONSOLACAO_2026_ = {};   // memória da execução (evita buscar duas vezes)
+
+// Rode uma vez (Executar) para criar a aba CONSOLACAO já, antes dos playoffs.
+// Se ela já existe, não muda nada. Mostra no log os seeds 7 a 10 que valeriam
+// agora (sem gravar nada na aba).
+function criaAbaConsolacao() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const existia = Boolean(ss.getSheetByName(ABA_CONSOLACAO_2026));
+  abaConsolacao2026_();
+  Logger.log(`[CONSOLAÇÃO] Aba ${ABA_CONSOLACAO_2026} ${existia ? 'já existia' : 'criada'}. Deixe vazia para usar os jogos da semana 15 do Sleeper (ou a campanha). ` +
+    `Para forçar, preencha 4 linhas: Season (${CONFIG_2026.YEAR}), Seed (7, 8, 9, 10) e Time (nome ou sigla: MON, PEY, O&R...).`);
+  const liga = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}`);
+  const s = liga && liga.settings ? sementesConsolacao2026_(CONFIG_2026.YEAR, CONFIG_2026.SLEEPER_LEAGUE_ID, liga) : { erro: 'não consegui ler a liga no Sleeper' };
+  Logger.log(s.erro ? `[CONSOLAÇÃO] Seeds agora: ${s.erro}` : `[CONSOLAÇÃO] Seeds 7–10 agora (${s.origem}): ${s.seeds.map(nomeDoRoster2026_).join(', ')}.` +
+    (Number(liga.settings.last_scored_leg) < CONFIG_2026.LAST_REG_SEASON_WEEK ? ' Ainda provisório: a temporada regular não acabou.' : ''));
+}
+
+function abaConsolacao2026_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(ABA_CONSOLACAO_2026);
+  if (!sh) {
+    sh = ss.insertSheet(ABA_CONSOLACAO_2026);
+    sh.getRange(1, 1, 1, 3).setValues([['Season', 'Seed', 'Time']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
 
 // null fora das semanas 15 a 17 ou em temporada do formato antigo;
 // { erro } se não deu para montar; senão { ano, seeds, jogos }
@@ -933,13 +960,7 @@ function avisaErroConsolacao2026_(ano, week, erro) {
 
 // { seeds: [7º, 8º, 9º, 10º] (roster_id em texto), origem } ou { erro }
 function sementesConsolacao2026_(ano, leagueId, liga) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName(ABA_CONSOLACAO_2026);
-  if (!sh) {
-    sh = ss.insertSheet(ABA_CONSOLACAO_2026);
-    sh.getRange(1, 1, 1, 3).setValues([['Season', 'Seed', 'Time']]).setFontWeight('bold');
-    sh.setFrozenRows(1);
-  }
+  const sh = abaConsolacao2026_();
   const linhas = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues()
     .filter(r => parseInt(r[0]) === ano && String(r[2]).trim());
   if (linhas.length) {
