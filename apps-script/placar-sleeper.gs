@@ -19,7 +19,7 @@
 // NA MÃO (Executar):
 //   corrigePlacarDaSemana()      → confere e corrige a última semana agora.
 //   auditaPlacaresSleeper()      → confere TODAS as semanas do Sleeper que estão
-//                                   na planilha (só lê; resultado na aba
+//                                   na planilha, de 2025 em diante (só lê; resultado na aba
 //                                   _AUDITORIA_PLACAR e no log).
 //   corrigeSemanasDaAuditoria()  → corrige todas as semanas que a auditoria
 //                                   apontou (aba _AUDITORIA_PLACAR).
@@ -31,9 +31,10 @@
 
 const PLACAR_ABA_BACKUP = '_BACKUP_PLACAR'
 const PLACAR_ABA_AUDITORIA = '_AUDITORIA_PLACAR'
-// Temporadas jogadas de fato no Sleeper (2024 e antes foram no NFL.com/ESPN,
-// mesmo que o Sleeper liste uma liga de 2024 como "liga anterior")
-const PLACAR_TEMPORADAS_SLEEPER = [2025, 2026]
+// Temporadas jogadas de fato no Sleeper: de 2025 em diante (2024 e antes foram
+// no NFL.com/ESPN, mesmo que o Sleeper liste uma liga de 2024 como "liga
+// anterior"). Anos novos entram sozinhos.
+const PLACAR_PRIMEIRA_TEMPORADA_SLEEPER = 2025
 // Posições fixas das colunas gravadas pela rotina (buildHorizontalRow2026)
 const PLACAR_COL_TIME = 2
 const PLACAR_COL_PF = 4
@@ -253,7 +254,7 @@ function ligasDoSleeper_() {
   for (let n = 0; id && id !== '0' && n < 8; n++) {
     const l = fetchSleeper2026(`/league/${id}`)
     if (!l) break
-    if (PLACAR_TEMPORADAS_SLEEPER.includes(Number(l.season))) mapa[String(l.season)] = { id: String(id), fechada: Number(l.settings && l.settings.last_scored_leg) || 0 }
+    if (Number(l.season) >= PLACAR_PRIMEIRA_TEMPORADA_SLEEPER) mapa[String(l.season)] = { id: String(id), fechada: Number(l.settings && l.settings.last_scored_leg) || 0 }
     id = l.previous_league_id
   }
   return mapa

@@ -32,7 +32,7 @@ Planilha Google ────────┘            ▲                      
 - Componentes principais: `app/components/ui.js` (peças visuais reutilizadas), `PlayerProfileModal.js` (perfil do jogador), `app/components/nfl/*` (placar, notícias, trending, lesões), `DesktopScroll.js` (setas e arraste em listas horizontais no desktop).
 - Bibliotecas (`app/lib/`):
   - `sheets.js`: lê a planilha (aba liberada só se estiver em `SHEET_TABS`; cache de 900s).
-  - `sleeper.js`, `leagueSchedule.js`, `leagueRosters.js`, `liveStats.js`: dados do Sleeper. `consolation.js`: regra da consolação de 3 semanas e nomes dos jogos de playoff (placar ao vivo das semanas 15–17, inclusive na página Matchups). A liga atual tem `SLEEPER_LEAGUE_ID = 1361545167261138944`.
+  - `sleeper.js`, `leagueSchedule.js`, `leagueRosters.js`, `liveStats.js`: dados do Sleeper. `consolation.js`: regra da consolação de 3 semanas e nomes dos jogos de playoff (placar ao vivo das semanas 15–17, inclusive na página Matchups). A liga da temporada atual é achada sozinha a partir da de 2026 (`getSleeperLeagueId`).
   - `nflCalendar.js`: calendário da semana NFL (a semana vira na quarta, 09:00 UTC; uma semana é considerada final 6 dias depois do início, menos 3h).
   - `recapContext.js`: monta o **dossiê** que a IA usa (histórico, recordes, sequências, campanhas, ganchos).
   - `economy.js`: **modo economia** até 05/11/2026 (ver abaixo).
@@ -54,9 +54,10 @@ Abas usadas pelo site: `CALENDAR`, `DRAFT_BOARD`, `DRAFT_NOTES`, `GAME_FACTS_ALL
 | `noticias-site.gs` | Avisa o site (`/api/news/refresh`) quando sai notícia nova. |
 | `lore-whatsapp.gs` | Sugere itens de LORE a partir da conversa exportada do grupo (com filtros de privacidade). |
 | `placar-sleeper.gs` | Rede de segurança: depois que o Sleeper fecha a semana, confere o placar da planilha com ele (correção de pontos, AutoSub anotado errado) e reimporta se mudou (cópia na aba `_BACKUP_PLACAR`), mantendo os textos onde nada mudou. Ferramentas: `auditaPlacaresSleeper()` (confere as semanas de 2025 e 2026, as temporadas jogadas no Sleeper; 2024 e antes foram no NFL.com/ESPN; resultado na aba `_AUDITORIA_PLACAR`), `corrigeSemanaAntiga(ano, semana)`, `corrigePlacarDaSemana()`, `diagnosticoAutoSub()`. |
+| `DraftImport.gs` | Importa o draft para a aba `DRAFT_BOARD` (`importDraftBoard()`; refazer: `clearDraftYear()` e de novo). Ano e liga automáticos (temporada atual do Sleeper); só roda depois que o draft termina. Anos do NFL.com (até 2024): pôr o ano em `YEAR_TO_RUN` e o cookie na propriedade `NFL_COOKIE`. |
 | `nomes-completos.gs`, `charge-teste.gs` | Utilitários de uso único ou testes. |
 
-Propriedades do script usadas: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODELOS`, `GEMINI_MODEL_RESERVA`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `LORE_SHEET_ID`, `PR_FOTOS_SHEET_ID`, `RECAP_TOKEN`, `SITE_URL` (mais alguns contadores internos de controle).
+Propriedades do script usadas: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODELOS`, `GEMINI_MODEL_RESERVA`, `CF_ACCOUNT_ID`, `CF_API_TOKEN`, `LORE_SHEET_ID`, `PR_FOTOS_SHEET_ID`, `RECAP_TOKEN`, `SITE_URL`, `NFL_COOKIE` (só para importar draft antigo do NFL.com), `SLEEPER_LIGA_ATUAL` (gravada sozinha: liga atual do Sleeper) e, se quiser forçar uma liga, `SLEEPER_LEAGUE_ID_FIXO` (mais alguns contadores internos de controle).
 
 **PAUTA:** aba na planilha privada da LORE onde eu escrevo pedidos para a IA da semana (por produto: recap, nota do PR, matéria, meme). Aceita links de imagem.
 
@@ -72,6 +73,14 @@ Propriedades do script usadas: `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_MODELOS
 Vídeo nunca passa pelo servidor do site. Na PAUTA, a 1ª mídia da matéria vira capa e as outras entram no texto (`[[MIDIA: n]]`); no meme, a mídia substitui a charge. Links do Drive ou do Giphy colados na aba MEMES são convertidos sozinhos pelo gatilho de edição (`noticias-site.gs`).
 
 **Prompts:** `apps-script/prompts/DB2-recap-da-partida.md` e `DM2-power-ranking.md` (o texto vai nas células DB2/DM2 da planilha). O DM2 imita os Power Rankings antigos feitos à mão: falas de paródia de GM e torcida, um número certeiro, 40 a 70 palavras, siglas dos times.
+
+## Virada de temporada (todo ano)
+Temporada e liga do Sleeper são **automáticas** no Apps Script (`ligaAtualSleeper2026_`, no `rotina-semanal-2026.gs`) e no site (`getSleeperLeagueId`, em `app/lib/leagueRosters.js`): depois que você renova a liga no Sleeper, a liga nova é achada sozinha e passa a valer quando o draft começa (você recebe um e-mail). Nada de id ou ano para editar.
+1. Renovar a liga no Sleeper e fazer o draft.
+2. Depois que o draft terminar: rodar `importDraftBoard()` (DraftImport.gs).
+3. Só se algum time mudar de dono/número no Sleeper: ajustar `SLEEPER_TEAM_MAP_2026` (rotina) e as siglas/nomes do site.
+4. Opcional: rodar `mostraLigaAtual()` para ver no log qual temporada/liga está valendo. Para forçar uma liga, criar a propriedade do script `SLEEPER_LEAGUE_ID_FIXO`.
+Gatilhos não precisam ser reinstalados. Os nomes com "2026" (arquivo, funções, `CONFIG_2026`) ficaram só por compatibilidade.
 
 ## Times (siglas usadas no site)
 MON, PEY, HOW, PAT, PEQ, MEG, O&R, OLD, SET, HLE. Nunca usar artigo antes do nome da franquia ("Peytao venceu", não "O Peytao venceu").

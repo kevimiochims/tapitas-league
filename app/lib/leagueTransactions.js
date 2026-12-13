@@ -1,5 +1,5 @@
 import { cached, fetchJson } from './cache'
-import { getLeagueRosters, SLEEPER_LEAGUE_ID } from './leagueRosters'
+import { getLeagueRosters, getSleeperLeagueId } from './leagueRosters'
 import { getSleeperPlayers } from './sleeper'
 
 // Histórico de transações (trades, waivers e free agents) da liga no Sleeper.
@@ -16,7 +16,7 @@ const teamKey = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').to
 function getLeagueChain() {
   return cached('sleeper:league-chain', 12 * 3600, async () => {
     const chain = []
-    let id = SLEEPER_LEAGUE_ID
+    let id = await getSleeperLeagueId()
     for (let i = 0; i < 15 && id && id !== '0'; i++) {
       const league = await fetchJson(`${API}/league/${id}`)
       chain.push({ leagueId: String(id), season: String(league?.season || '') })
@@ -28,9 +28,10 @@ function getLeagueChain() {
 
 // Dono do Sleeper → franquia da planilha (vem da ligação da temporada atual)
 async function getOwnerTeams() {
+  const leagueId = await getSleeperLeagueId()
   const [rosters, current] = await Promise.all([
     getLeagueRosters(),
-    fetchJson(`${API}/league/${SLEEPER_LEAGUE_ID}/rosters`).catch(() => []),
+    fetchJson(`${API}/league/${leagueId}/rosters`).catch(() => []),
   ])
   const teamByRoster = new Map(rosters.filter(r => r.rosterId != null).map(r => [Number(r.rosterId), r.team]))
   const byOwner = new Map()

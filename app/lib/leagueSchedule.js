@@ -1,6 +1,6 @@
 import { cached, fetchJson } from './cache'
 import { getSheetRows } from './sheets'
-import { getLeagueRosters, getSheetNames, SLEEPER_LEAGUE_ID } from './leagueRosters'
+import { getLeagueRosters, getSheetNames, getSleeperLeagueId } from './leagueRosters'
 import { getNflState, getSleeperPlayers } from './sleeper'
 import { getScoreboard } from './espn'
 import { isWeekFinal } from './nflCalendar'
@@ -11,11 +11,12 @@ import { CONSOLATION_FORMAT_SINCE, consolationGames, consolationSeeds, playoffGa
 // - Semanas já registradas na planilha (GAME_FACTS_ALL): placar final da planilha.
 // - Semana em andamento e semanas futuras: confrontos e pontos ao vivo do Sleeper.
 
-const BASE = `https://api.sleeper.app/v1/league/${SLEEPER_LEAGUE_ID}`
+// Endereço da liga da temporada atual no Sleeper (achada sozinha a cada ano)
+const leagueBase = async () => `https://api.sleeper.app/v1/league/${await getSleeperLeagueId()}`
 
 export function getLeagueInfo() {
   return cached('sleeper:league-info', 3600, async () => {
-    const l = await fetchJson(BASE)
+    const l = await fetchJson(await leagueBase())
     return {
       season: String(l?.season || ''),
       status: l?.status || null,
@@ -68,6 +69,7 @@ export function getSleeperWeek(week) {
   // estatísticas ao vivo (mais rápidas que o endpoint de confrontos), com a
   // projeção da semana junto.
   return cached(`sleeper:matchups:${week}`, 30, async () => {
+    const BASE = await leagueBase()
     const info = await getLeagueInfo().catch(() => null)
     const season = info?.season
     const [entries, rosters, live, proj] = await Promise.all([
@@ -138,6 +140,7 @@ async function getConsolationPlan(info, week, teamByRoster) {
   if (!season || season < CONSOLATION_FORMAT_SINCE || !start) return null
   const round = week - start
   if (round < 0 || round > 2) return null
+  const BASE = await leagueBase()
   const seeds = await getConsolationSeeds(season, teamByRoster, start)
   if (!seeds) return null
   const earlier = await Promise.all(Array.from({ length: round }, (_, k) =>
@@ -155,6 +158,7 @@ function getConsolationSeeds(season, teamByRoster, start) {
     const rosterByTeam = new Map(Array.from(teamByRoster).map(([id, team]) => [team, id]))
     const fromSheet = seedsFromSheet(rows, season, rosterByTeam)
     if (fromSheet) return fromSheet
+    const BASE = await leagueBase()
     const [rosters, bracket, firstWeek] = await Promise.all([
       fetchJson(`${BASE}/rosters`),
       fetchJson(`${BASE}/winners_bracket`),

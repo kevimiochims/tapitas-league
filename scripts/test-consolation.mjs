@@ -124,11 +124,12 @@ function makeSheet(name, rows = []) {
   return sheet
 }
 
-function runAppsScript({ leagueOverrides = {}, week15 = null } = {}) {
+function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false, extra = null, files = [] } = {}) {
   const sheets = new Map()
   const players = load('players.json')
-  sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'name', 'full_name', 'position'],
-    ...Object.entries(players).map(([id, p]) => [id, p.name, p.full_name, p.position])]))
+  // Posição na coluna F, como na planilha (o DraftImport lê a coluna F)
+  sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'name', 'full_name', 'team', 'status', 'position'],
+    ...Object.entries(players).map(([id, p]) => [id, p.name, p.full_name, '', '', p.position])]))
   sheets.set('GAME_FACTS_ALL', makeSheet('GAME_FACTS_ALL', [['Season', 'Week', 'Team', 'Opponent', 'PF', 'PA', 'Result', 'Margin', 'GameStage', 'GameType']]))
   const ss = {
     getSheetByName: n => sheets.get(n) || null,
@@ -139,6 +140,7 @@ function runAppsScript({ leagueOverrides = {}, week15 = null } = {}) {
     const p = url.replace('https://api.sleeper.app/v1', '')
     fetched.push(p)
     let m
+    if (extra) { const r = extra(p); if (r !== undefined) return r }
     if (p === `/league/${LEAGUE_2025}`) { const l = load('league.json'); l.settings = { ...l.settings, ...leagueOverrides }; return l }
     if ((m = p.match(/^\/league\/\d+\/(rosters|winners_bracket|losers_bracket)$/))) return load(`${m[1]}.json`)
     if ((m = p.match(/^\/league\/\d+\/matchups\/(\d+)$/))) return m[1] === '15' && week15 ? week15 : load(`matchups_${m[1]}.json`)
@@ -155,7 +157,7 @@ function runAppsScript({ leagueOverrides = {}, week15 = null } = {}) {
     SpreadsheetApp: { getActiveSpreadsheet: () => ss, flush() {} },
     UrlFetchApp: { fetch: url => { const body = sleeper(url); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(body) } } },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
-    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v), deleteProperty: k => props.delete(k) }) },
     Utilities: { formatDate: (d, tz, f) => (f === 'u' ? '2' : f === 'H' ? '3' : d.toISOString()) },
     MailApp: { sendEmail: (to, subject, body) => mails.push({ subject, body }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'teste' }) },
@@ -163,16 +165,20 @@ function runAppsScript({ leagueOverrides = {}, week15 = null } = {}) {
   let src = fs.readFileSync(path.join(root, 'apps-script/rotina-semanal-2026.gs'), 'utf8')
   // 2025 jogado como se já fosse o formato novo
   src = src.replace("const CONSOLACAO_NOVA_DESDE_2026 = 2026;", 'const CONSOLACAO_NOVA_DESDE_2026 = 2025;')
-  src += `
+  // Liga automática: a "última liga conhecida" passa a ser a de 2025
+  src = src.replace("const LIGA_BASE_SLEEPER_2026 = { id: '1361545167261138944', season: 2026 };", `const LIGA_BASE_SLEEPER_2026 = { id: '${LEAGUE_2025}', season: 2025 };`)
+  files.forEach(f => { src += '\n' + fs.readFileSync(path.join(root, 'apps-script', f), 'utf8') })
+  src += realConfig ? '' : `
     CONFIG_2026.YEAR = 2025;
-    CONFIG_2026.SLEEPER_LEAGUE_ID = '${LEAGUE_2025}';
+    CONFIG_2026.SLEEPER_LEAGUE_ID = '${LEAGUE_2025}';`
+  src += `
     var __week = 0;
     ultimaSemanaEncerrada2026_ = function () { return __week; };
     function __importa(w) { __week = w; for (var k in PLANOS_CONSOLACAO_2026_) delete PLANOS_CONSOLACAO_2026_[k]; return executaAutomacaoSemanal2026(); }
     function __pronta(w) { __week = w; for (var k in PLANOS_CONSOLACAO_2026_) delete PLANOS_CONSOLACAO_2026_[k]; return semanaProntaParaImportar2026_(w, getPlayerDict2026()); }
   `
   vm.runInContext(src, context, { filename: 'rotina-semanal-2026.gs' })
-  return { context, sheets, logs, mails, fetched }
+  return { context, sheets, logs, mails, fetched, props }
 }
 
 const gamesOf = (sheets, week) => sheets.get('GAME_FACTS_ALL').data.slice(1)
@@ -307,6 +313,73 @@ check('semana 17: só os 4 dos jogos de playoff e os 2 do Unicórnio contam', ()
 })
 const r17 = waiting.context.__pronta(17)
 console.log(`  Semana 17 com o Sleeper ainda aberto: ${r17.pronta ? 'pronta' : 'esperando'} (${r17.motivo})`)
+
+// ---------------------------------------------------------------------------
+console.log('\n6) Virada de temporada: liga nova do Sleeper achada sozinha')
+// A liga de 2025 é a "última conhecida"; o dono tem a liga renovada de 2026
+const LEAGUE_2026 = '1361545167261138944'
+const renewal = status => p => {
+  if (p === `/league/${LEAGUE_2025}/users`) return load('users.json')
+  if (p === '/user/757475260454010880/leagues/nfl/2026') return load('owner_leagues_2026.json').map(l => ({ ...l, status }))
+  if (/^\/user\/\d+\/leagues\/nfl\/\d+$/.test(p)) return []
+  if (p === `/league/${LEAGUE_2026}/users`) return load('users.json')
+  if (p === `/league/${LEAGUE_2026}`) return { league_id: LEAGUE_2026, season: '2026', previous_league_id: LEAGUE_2025, settings: {} }
+  return undefined
+}
+const turned = runAppsScript({ realConfig: true, extra: renewal('in_season') })
+check('liga renovada com o draft feito: vale 2026 sozinho e manda um e-mail', () => {
+  assert.equal(vm.runInContext('CONFIG_2026.YEAR', turned.context), 2026)
+  assert.equal(vm.runInContext('CONFIG_2026.SLEEPER_LEAGUE_ID', turned.context), LEAGUE_2026)
+  assert.equal(JSON.parse(turned.props.get('SLEEPER_LIGA_ATUAL')).id, LEAGUE_2026)
+  assert.equal(turned.mails.length, 1)
+  assert.match(turned.mails[0].subject, /temporada 2026/)
+})
+check('liga de um ano anterior (para o draft ou a auditoria): 2025 a partir de 2026', () => {
+  assert.equal(turned.context.ligaDoSleeperPorAno2026_(2025), LEAGUE_2025)
+  assert.equal(turned.context.ligaDoSleeperPorAno2026_(2026), LEAGUE_2026)
+})
+const preDraft = runAppsScript({ realConfig: true, extra: renewal('pre_draft') })
+check('liga renovada mas sem draft: continua 2025 (a nova ainda está vazia)', () => {
+  assert.equal(vm.runInContext('CONFIG_2026.YEAR', preDraft.context), 2025)
+  assert.equal(vm.runInContext('CONFIG_2026.SLEEPER_LEAGUE_ID', preDraft.context), LEAGUE_2025)
+  assert.equal(preDraft.mails.length, 0)
+  // o draft de 2026 já acha a liga nova, mesmo antes de ela valer
+  assert.equal(preDraft.context.ligaDoSleeperPorAno2026_(2026), LEAGUE_2026)
+})
+check('trava de calendário: semana 1 começa na quarta depois do Labor Day', () => {
+  const src = fs.readFileSync(path.join(root, 'apps-script/rotina-semanal-2026.gs'), 'utf8')
+  assert.ok(!/new Date\(20\d\d, 8, \d+\)/.test(src), 'ainda há data fixa de início')
+})
+
+console.log('\n7) DraftImport.gs: draft da temporada atual, sem editar nada')
+const ids = Object.keys(load('players.json')).slice(0, 3)
+const draftApi = status => p => {
+  const r = renewal('in_season')(p)
+  if (r !== undefined) return r
+  if (p === `/league/${LEAGUE_2026}/drafts`) return [{ draft_id: 'd2026', season: '2026', status }]
+  if (p === '/draft/d2026/picks') return ids.map((id, k) => ({ round: 1, pick_no: k + 1, roster_id: k + 1, player_id: id }))
+  return undefined
+}
+const draft = runAppsScript({ realConfig: true, extra: draftApi('complete'), files: ['DraftImport.gs'] })
+draft.context.importDraftBoard()
+check('importDraftBoard() grava as picks de 2026 com os times certos', () => {
+  const rows = draft.sheets.get('DRAFT_BOARD').data
+  assert.equal(rows.length, 4)
+  assert.deepEqual(rows.slice(1).map(r => [r[0], r[2], r[3]]), [[2026, 1, 'Peytao da Massa'], [2026, 2, 'Ocupa e Resiste'], [2026, 3, 'Patrolao Squad']])
+  const players = load('players.json')
+  assert.deepEqual(rows.slice(1).map(r => r[4]), ids.map(id => players[id].name))
+  assert.ok(rows.slice(1).every(r => r[5]), 'posição vazia')
+})
+draft.context.importDraftBoard()
+check('rodar de novo não duplica', () => assert.equal(draft.sheets.get('DRAFT_BOARD').data.length, 4))
+draft.context.clearDraftYear()
+check('clearDraftYear() apaga só o ano atual', () => assert.equal(draft.sheets.get('DRAFT_BOARD').data.length, 1))
+const drafting = runAppsScript({ realConfig: true, extra: draftApi('drafting'), files: ['DraftImport.gs'] })
+drafting.context.importDraftBoard()
+check('draft ainda em andamento: não grava nada', () => {
+  assert.equal(drafting.sheets.get('DRAFT_BOARD').data.length, 1)
+  assert.ok(drafting.logs.some(l => l.includes('ainda não terminou')))
+})
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
 process.exit(failures ? 1 : 0)
