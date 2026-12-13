@@ -430,6 +430,7 @@ export default function TeamsPage() {
   const [logGameType, setLogGameType] = useState(['All'])
   const [log200Only, setLog200Only] = useState(false)
   const [logHighestOnly, setLogHighestOnly] = useState(false)
+  const [logPR1Only, setLogPR1Only] = useState(false)
   const [selectedPlayerKey, setSelectedPlayerKey] = useState(null)
   const [profileTab, setProfileTab] = useState(null)
   // Jogo em que o perfil abre (Best single game): semana com as estatísticas
@@ -610,6 +611,7 @@ export default function TeamsPage() {
     setLogGameType(['All'])
     setLog200Only(false)
     setLogHighestOnly(false)
+    setLogPR1Only(false)
     setSelectedPlayerKey(null)
     setPlayerSearch('')
     setPlayerPositionFilter(['All'])
@@ -622,7 +624,7 @@ export default function TeamsPage() {
   }, [selected?.team])
 
   // Game Log / Player Archive go back to the first page when the filters change.
-  useEffect(() => { setLogPage(0) }, [selected?.team, logSeason, logWeek, logOpponent, logGameType, log200Only, logHighestOnly])
+  useEffect(() => { setLogPage(0) }, [selected?.team, logSeason, logWeek, logOpponent, logGameType, log200Only, logHighestOnly, logPR1Only])
   useEffect(() => { setPlayerPage(0) }, [selected?.team, playerSearch, playerPositionFilter, playerSort, playerSeasonFilter, playerWeekFilter, playerMinApps])
 
   // Keep the selected franchise visible in the team switcher strip.
@@ -1033,11 +1035,15 @@ export default function TeamsPage() {
     return count
   }
 
+  // Semana em #1 do Power Ranking que conta no recorde: só temporada regular
+  // (nos playoffs nem todo time joga). O game log usa a mesma regra.
+  const isPR1Week = g =>
+    String(g?.GameStage || '').trim() === 'Reg Season' &&
+    parseNumber(g?.['Power Ranking']) === 1
+
   const getTeamPR1Weeks = (teamName) =>
     games.filter(g =>
-      normalizeTeamName(g?.Team) === normalizeTeamName(teamName) &&
-      String(g?.GameStage || '').trim() === 'Reg Season' &&
-      parseNumber(g?.['Power Ranking']) === 1
+      normalizeTeamName(g?.Team) === normalizeTeamName(teamName) && isPR1Week(g)
     ).length
 
   // Unicorn seasons for a given team (seasons where standing == max standing that season)
@@ -1242,6 +1248,8 @@ export default function TeamsPage() {
         const key = `${String(g?.Season || '').trim()}|${String(g?.Week || '').trim()}`
         if (parseNumber(g?.PF) !== weeklyMaxPFRS[key]) return false
       }
+      // PR #1: as mesmas semanas que contam no recorde (só temporada regular)
+      if (logPR1Only && !isPR1Week(g)) return false
       return true
     })
 
@@ -1420,8 +1428,8 @@ export default function TeamsPage() {
       bestScorePlayer ? { label: 'Best single game', p: bestScorePlayer, value: bestScorePlayer.bestPts.toFixed(2), game: bestScorePlayer.bestGame } : null,
     ].filter(Boolean)
 
-    const hasLogFilters = anySel(logSeason) || anySel(logWeek) || anySel(logOpponent) || anySel(logGameType) || log200Only || logHighestOnly
-    const clearLogFilters = () => { setLogSeason(['All']); setLogWeek(['All']); setLogOpponent(['All']); setLogGameType(['All']); setLog200Only(false); setLogHighestOnly(false) }
+    const hasLogFilters = anySel(logSeason) || anySel(logWeek) || anySel(logOpponent) || anySel(logGameType) || log200Only || logHighestOnly || logPR1Only
+    const clearLogFilters = () => { setLogSeason(['All']); setLogWeek(['All']); setLogOpponent(['All']); setLogGameType(['All']); setLog200Only(false); setLogHighestOnly(false); setLogPR1Only(false) }
     // Paginação lateral (20 por página) no Game Log e no Player Archive
     // Game Log: 17 jogos por página (uma temporada inteira); Player Archive: 10
     const PAGE_SIZE = 10
@@ -1667,6 +1675,7 @@ export default function TeamsPage() {
             <MultiFilterPill value={logGameType} onChange={setLogGameType} options={logGameTypeOptions} label="Game type" displayOption={opt => ({ 'Reg Season': 'Regular season' }[opt] || opt)} />
             <ToggleChip active={log200Only} onClick={() => setLog200Only(p => !p)}>200+ pts</ToggleChip>
             <ToggleChip active={logHighestOnly} onClick={() => setLogHighestOnly(p => !p)}>Week high</ToggleChip>
+            <ToggleChip active={logPR1Only} onClick={() => setLogPR1Only(p => !p)}>PR #1</ToggleChip>
           </div>
           <div className="overflow-hidden rounded-b-xl">
             <StableHeight resetKey={`log|${selected.team}|${filteredLog.length}`}>
@@ -1680,6 +1689,7 @@ export default function TeamsPage() {
                 const gType = String(g?.GameStage || '').trim()
                 const key = `${season}|${String(g?.Week || '').trim()}`
                 const isWeekHigh = gType === 'Reg Season' && pf > 0 && pf === weeklyMaxPFRS[key]
+                const isPR1 = isPR1Week(g)
                 return (
                   <React.Fragment key={`${season}-${g.Week}-${g.Opponent}-${i}`}>
                     {showSeasonHeader && (
@@ -1694,11 +1704,12 @@ export default function TeamsPage() {
                         <TeamAvatar name={g.Opponent} size="xs" />
                         <div className="min-w-0">
                           <div className="truncate text-[13px] font-medium text-[#111] group-hover:text-[#D01F2D]">vs {shortName(g.Opponent)}</div>
-                          {(gType !== 'Reg Season' || pf >= 200 || isWeekHigh) && (
+                          {(gType !== 'Reg Season' || pf >= 200 || isWeekHigh || isPR1) && (
                             <div className="mt-0.5 flex flex-wrap gap-1">
                               {gType && gType !== 'Reg Season' && <Tag>{gType}</Tag>}
                               {pf >= 200 && !isDoubleWeek(g) && <Tag tone="gold">200+</Tag>}
                               {isWeekHigh && <Tag tone="navy">Week high</Tag>}
+                              {isPR1 && <Tag tone="gold">PR #1</Tag>}
                             </div>
                           )}
                         </div>

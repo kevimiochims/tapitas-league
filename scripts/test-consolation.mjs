@@ -114,6 +114,8 @@ function makeSheet(name, rows = []) {
         setValues(v) { v.forEach((row, i) => { data[r - 1 + i] = data[r - 1 + i] || []; row.forEach((x, j) => { data[r - 1 + i][c - 1 + j] = x }) }); return this },
         setValue(x) { data[r - 1] = data[r - 1] || []; data[r - 1][c - 1] = x; return this },
         setFontWeight() { return this },
+        clearContent() { for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) { if (data[r - 1 + i]) data[r - 1 + i][c - 1 + j] = '' } return this },
+        getFormulas: () => Array.from({ length: nr }, () => Array.from({ length: nc }, () => '')),
       }
     },
     getDataRange() { const w = Math.max(1, ...data.map(r => r.length)); return sheet.getRange(1, 1, data.length, w) },
@@ -450,6 +452,69 @@ tuesday.context.tarefasDaTemporada2026_()
 check('draft em andamento e terça-feira: não grava draft nem baixa a cache', () => {
   assert.equal(tuesday.sheets.get('DRAFT_BOARD'), undefined)
   assert.ok(!tuesday.fetched.includes('/players/nfl'))
+})
+
+console.log('\n10) Calendário, classificação final e Tag_Ok (2025)')
+const draftPicks2025 = load('draft_picks.json')
+const fim = runAppsScript({
+  extra: p => {
+    if (/^\/league\/\d+\/users$/.test(p)) return []
+    if (/^\/league\/\d+\/matchups\/([1-9]|1[0-3])$/.test(p)) return []
+    if (p === `/league/${LEAGUE_2025}/drafts`) return [{ draft_id: 'd2025', season: '2025', status: 'complete' }]
+    if (p === '/draft/d2025/picks') return draftPicks2025
+    return undefined
+  },
+})
+;[14, 15, 16, 17].forEach(w => fim.context.__importa(w))
+// CALENDAR com uma linha de outra temporada, que não pode sumir
+fim.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B'], [2024, 1, 'Howmuch', 'Moneyball'], [2025, 99, 'velho', 'velho']]))
+fim.context.__week = 17
+fim.context.atualizaCalendario()
+const cal = fim.sheets.get('CALENDAR').data
+const calW = w => cal.filter(r => r[0] === 2025 && r[1] === w).map(r => [r[2], r[3]].sort().join(' x ')).sort()
+check('CALENDAR: semanas 14 a 17 de 2025 pelo Sleeper, consolação pela regra, outras temporadas mantidas', () => {
+  assert.deepEqual(cal[1], [2024, 1, 'Howmuch', 'Moneyball'])
+  assert.ok(!cal.some(r => r[2] === 'velho'))
+  assert.equal(calW(14).length, 5)
+  assert.equal(calW(15).length, 4)
+  assert.ok(calW(15).includes('Howmuch x Pequers Verde') && calW(15).includes('Ocupa e Resiste x Peytao da Massa'))
+  assert.deepEqual(calW(16).filter(x => x.includes('Howmuch')), ['Howmuch x Ocupa e Resiste'])
+  assert.ok(!calW(16).includes('Pequers Verde x Peytao da Massa'), 'entrou o jogo extra do Sleeper')
+  assert.equal(calW(17).length, 3)
+  assert.ok(calW(17).includes('Ocupa e Resiste x Peytao da Massa'))
+})
+
+const teams10 = Object.values(NAMES)
+fim.sheets.set('TEAM_HISTORY_RAW', makeSheet('TEAM_HISTORY_RAW', [['Season', 'Team', 'W', 'L', 'Standing'],
+  ...teams10.map(t => [2025, t, 0, 0, t === 'Moneyball' ? 5 : '']), [2024, 'Howmuch', 0, 0, 3]]))
+const th = fim.sheets.get('TEAM_HISTORY_RAW')
+const cl = fim.context.preencheClassificacao2026_(2025)
+const standing = t => th.data.find(r => r[0] === 2025 && r[1] === t)[4]
+check('classificação final de 2025 pelos jogos decisivos (formato novo)', () => {
+  assert.ok(cl.ok, cl.texto)
+  const esperado = { 'H-Lera do Mahl': 1, 'I am Megatron': 2, 'Patrolao Squad': 3, 'OldBrady': 4, 'Moneyball': 5, 'Rincao Settlers': 6, 'Pequers Verde': 7, 'Howmuch': 8, 'Peytao da Massa': 9, 'Ocupa e Resiste': 10 }
+  teams10.forEach(t => assert.equal(standing(t), esperado[t], t))
+  assert.equal(th.data.find(r => r[0] === 2024)[4], 3)
+})
+check('classificação: linha de time faltando na TEAM_HISTORY_RAW → não grava e avisa', () => {
+  th.data.splice(th.data.findIndex(r => r[1] === 'OldBrady' && r[0] === 2025), 1)
+  const r = fim.context.preencheClassificacao2026_(2025)
+  assert.equal(r.ok, false)
+  assert.match(r.texto, /OldBrady/)
+})
+
+fim.sheets.set('DRAFT_BOARD', makeSheet('DRAFT_BOARD', [['Season', 'Round', 'Pick', 'Team', 'Player', 'Position', 'Tag_Ok'],
+  ...draftPicks2025.map(p => [2025, p.round, p.pick_no, NAMES[p.roster_id], 'x', 'WR', p.pick_no === 1 ? 'tag' : '']), [2024, 1, 1, 'Howmuch', 'y', 'RB', '']]))
+const tg = fim.context.preencheTagOk2026_(2025)
+const ros = Object.fromEntries(load('rosters.json').map(r => [r.roster_id, new Set(r.players)]))
+const esperadoSim = draftPicks2025.filter(p => p.pick_no !== 1 && ros[p.roster_id].has(p.player_id)).length
+const db = fim.sheets.get('DRAFT_BOARD').data
+check(`Tag_Ok de 2025: ${esperadoSim} "sim" (terminaram no elenco de quem draftou), o resto "não"`, () => {
+  assert.ok(tg.ok, tg.texto)
+  assert.equal(db.filter(r => r[0] === 2025 && r[6] === 'sim').length, esperadoSim)
+  assert.equal(db.filter(r => r[0] === 2025 && r[6] === 'não').length, 179 - esperadoSim)
+  assert.equal(db.find(r => r[0] === 2025 && r[2] === 1)[6], 'tag')
+  assert.equal(db.find(r => r[0] === 2024)[6], '')
 })
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')

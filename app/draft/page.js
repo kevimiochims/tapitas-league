@@ -12,6 +12,11 @@ import { useDrawer } from '../context/DrawerContext'
 import { DRAFT_PHOTOS } from '../config/draftPhotos'
 import { useFocusFilter } from '../context/TeamFocus'
 
+// Coluna Tag_Ok da DRAFT_BOARD: "sim" (pode receber a tag no ano seguinte) e
+// "tag" (é a tag deste draft, veio do ano anterior; você preenche na mão)
+const TAG_OK_VALUES = ['true', 'yes', 'y', '1', 'sim', 'ok']
+const TAGGED_VALUES = ['tag', 'tagged', 'tageado', 'tageada']
+
 const BASE_URL = '/api/sheet'
 
 function normalizeString(value) {
@@ -447,16 +452,17 @@ export default function DraftPage() {
                 team: String(r?.Team || '').trim(),
                 player: String(r?.Player || '').trim(),
                 position: String(r?.Position || '').trim().toUpperCase(),
-                tagOk: ['true', 'yes', 'y', '1', 'sim', 'ok'].includes(
-                    String(r?.Tag_Ok || '').trim().toLowerCase()
-                ),
+                tagOk: TAG_OK_VALUES.includes(String(r?.Tag_Ok || '').trim().toLowerCase()),
+                tagged: TAGGED_VALUES.includes(String(r?.Tag_Ok || '').trim().toLowerCase()),
             }))
             .sort((a, b) => a.pick - b.pick)
     }, [draftData, season])
 
-    // Tag_Ok da planilha: quem terminou a temporada com o time e pode receber
-    // a tag na temporada seguinte (só aparece onde a coluna foi preenchida)
+    // Tag_Ok da planilha: "sim" = terminou a temporada com o time e pode
+    // receber a tag na temporada seguinte (amarelo); "tag" = é a tag deste
+    // draft, veio da temporada anterior (azul). Só aparece onde foi preenchida.
     const hasTagInfo = seasonPicks.some((p) => p.tagOk)
+    const hasTagged = seasonPicks.some((p) => p.tagged)
     const tagSeason = Number(season) + 1
 
     const teams = useMemo(() => {
@@ -669,10 +675,20 @@ export default function DraftPage() {
                         <CardShell
                             title={`Draft Board · ${season}`}
                             subtitle={`${rounds.length} rounds · ${teams.length} teams`}
-                            action={hasTagInfo && (
-                                <span className="flex flex-shrink-0 items-center gap-1.5 text-[11px] text-[#6B7280]">
-                                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#F5C518] text-[9px] font-bold text-[#111]">✓</span>
-                                    Tag eligible {tagSeason}
+                            action={(hasTagInfo || hasTagged) && (
+                                <span className="flex flex-shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[11px] text-[#6B7280]">
+                                    {hasTagged && (
+                                        <span className="flex items-center gap-1.5">
+                                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#02275F] text-[9px] font-bold text-white">T</span>
+                                            Tag from {Number(season) - 1}
+                                        </span>
+                                    )}
+                                    {hasTagInfo && (
+                                        <span className="flex items-center gap-1.5">
+                                            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#F5C518] text-[9px] font-bold text-[#111]">✓</span>
+                                            Tag eligible {tagSeason}
+                                        </span>
+                                    )}
                                 </span>
                             )}
                         >
@@ -710,8 +726,11 @@ export default function DraftPage() {
                                                                 {picks.map((pick) => {
                                                                     const pickInRound = teams.length ? ((pick.pick - 1) % teams.length) + 1 : pick.pick
                                                                     return (
-                                                                        <div key={pick.pick} className={`relative rounded-lg p-2 ${pick.tagOk ? 'bg-[#FFF6D6]' : 'bg-[#F4F5F7]'}`}>
-                                                                            {pick.tagOk && (
+                                                                        <div key={pick.pick} className={`relative rounded-lg p-2 ${pick.tagged ? 'bg-[#EEF3FF]' : pick.tagOk ? 'bg-[#FFF6D6]' : 'bg-[#F4F5F7]'}`}>
+                                                                            {pick.tagged && (
+                                                                                <span title={`Tag de ${Number(season) - 1}`} className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#02275F] text-[9px] font-bold text-white">T</span>
+                                                                            )}
+                                                                            {pick.tagOk && !pick.tagged && (
                                                                                 <span title={`Elegível para tag em ${tagSeason}`} className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#F5C518] text-[9px] font-bold text-[#111]">✓</span>
                                                                             )}
                                                                             <div className="mb-1.5 flex items-center gap-1.5 pr-5 text-[11px] tabular-nums text-[#6B7280]">
@@ -761,14 +780,15 @@ export default function DraftPage() {
                                     </thead>
                                     <tbody>
                                         {filteredSeasonPicks.map((pick, i) => (
-                                            <tr key={`${pick.pick}-${i}`} className={`border-b border-[#F1F2F4] transition-colors hover:bg-[#F7F8FA] ${pick.tagOk ? 'bg-[#FFFBEA]' : ''}`}>
+                                            <tr key={`${pick.pick}-${i}`} className={`border-b border-[#F1F2F4] transition-colors hover:bg-[#F7F8FA] ${pick.tagged ? 'bg-[#F4F7FF]' : pick.tagOk ? 'bg-[#FFFBEA]' : ''}`}>
                                                 <td className="px-3 py-2.5 text-[13px] font-semibold tabular-nums text-[#111] lg:px-4">#{pick.pick}</td>
                                                 <td className="px-3 py-2.5 text-[13px] tabular-nums text-[#6B7280] lg:px-4">R{pick.round}</td>
                                                 <td className="px-3 py-2.5 lg:px-4">
                                                     <div className="flex min-w-0 items-center gap-2.5">
                                                         <PlayerAvatar pick={pick} player={pick.player} playerLookup={playerLookup} size="sm" />
                                                         <span className="truncate text-[13px] font-medium text-[#111]">{pick.player}</span>
-                                                        {pick.tagOk && <Tag tone="gold">Tag OK</Tag>}
+                                                        {pick.tagged && <Tag tone="navy">Tag {Number(season) - 1}</Tag>}
+                                                        {pick.tagOk && !pick.tagged && <Tag tone="gold">Tag OK</Tag>}
                                                     </div>
                                                 </td>
                                                 <td className="px-3 py-2.5 lg:px-4"><PositionBadge position={pick.position} /></td>

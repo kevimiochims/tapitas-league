@@ -150,7 +150,14 @@ function ligaDoSleeperPorAno2026_(ano) {
 //   2. importa o draft da temporada sozinha quando ele TERMINA no Sleeper (uma
 //      vez; você recebe um e-mail). importDraftBoard() continua valendo na mão;
 //   3. atualiza a _PLAYER_CACHE com todos os jogadores novos do Sleeper uma vez
-//      por semana (de quarta a domingo, para não pesar na terça dos recaps).
+//      por semana (de quarta a domingo, para não pesar na terça dos recaps);
+//   4. refaz a aba CALENDAR da temporada com os confrontos do Sleeper (a cada
+//      12 h, durante a temporada; playoffs e consolação entram quando definidos);
+//   5. quando a final (Tapitas Bowl) é importada, grava a classificação final
+//      (Standing) na TEAM_HISTORY_RAW;
+//   6. quando a temporada acaba no Sleeper, preenche o Tag_Ok (sim/não) da
+//      DRAFT_BOARD: "sim" = terminou a temporada no elenco do time que o
+//      draftou. Células já preenchidas (ex.: "tag") não mudam.
 // Não precisa de gatilho novo.
 // =============================================================================
 function tarefasDaTemporada2026_() {
@@ -172,6 +179,199 @@ function tarefasDaTemporada2026_() {
   const ultima = Number(props.getProperty('PLAYER_CACHE_ATUALIZADA_EM') || 0);
   const dia = Number(Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'u'));   // 1 = segunda ... 7 = domingo
   if (Date.now() - ultima > 6 * 24 * 3600 * 1000 && dia >= 3) atualizaPlayerCache();
+
+  const l = fetchSleeper2026(`/league/${liga.id}`) || {};
+  const ativa = l.status && l.status !== 'pre_draft' && l.status !== 'complete';
+  const calendario = Number(props.getProperty('CALENDARIO_ATUALIZADO_EM') || 0);
+  if (ativa && Date.now() - calendario > 12 * 3600 * 1000) atualizaCalendario();
+
+  if (!props.getProperty(`CLASSIFICACAO_${liga.season}`) && temFinalImportada2026_(liga.season)) {
+    const r = preencheClassificacao2026_(liga.season);
+    if (r.ok) {
+      props.setProperty(`CLASSIFICACAO_${liga.season}`, '1');
+      avisaImportacao2026_(`Tapitas: classificação final de ${liga.season}`, `A final foi importada e a classificação de ${liga.season} foi gravada na TEAM_HISTORY_RAW:\n\n${r.texto}`);
+    } else if (!props.getProperty(`CLASSIFICACAO_AVISO_${liga.season}`)) {
+      props.setProperty(`CLASSIFICACAO_AVISO_${liga.season}`, '1');
+      avisaImportacao2026_(`Tapitas: classificação de ${liga.season} não gravada`, `Não consegui gravar a classificação final de ${liga.season} sozinho: ${r.texto}\n\nA automação tenta de novo a cada execução.`);
+    }
+  }
+
+  if (l.status === 'complete' && !props.getProperty(`TAG_OK_${liga.season}`)) {
+    const r = preencheTagOk2026_(liga.season);
+    if (r.ok) props.setProperty(`TAG_OK_${liga.season}`, '1');
+  }
+}
+
+// =============================================================================
+// CALENDAR (confrontos da temporada, para o "próximo adversário" do site)
+// -----------------------------------------------------------------------------
+// Refaz as linhas da temporada atual na aba CALENDAR (Season | Week | Team A |
+// Team B) com os confrontos do Sleeper. Linhas de outras temporadas não mudam.
+// Playoffs: os jogos do Sleeper. Consolação: a regra da liga, só quando a
+// semana anterior já acabou (antes disso ainda não se sabe quem joga).
+// Sozinha a cada 12 h na temporada; na mão: atualizaCalendario().
+// =============================================================================
+function atualizaCalendario() {
+  const ano = CONFIG_2026.YEAR;
+  const encerrada = ultimaSemanaEncerrada2026_(Date.now());
+  const linhas = [];
+  for (let w = 1; w <= CONFIG_2026.TOTAL_WEEKS; w++) {
+    const data = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${w}`) || [];
+    if (!data.length) continue;
+    let plano = null;
+    if (w > CONFIG_2026.LAST_REG_SEASON_WEEK) {
+      const rodada = w - CONFIG_2026.LAST_REG_SEASON_WEEK - 1;
+      if (rodada === 0 || encerrada >= w - 1) plano = planoConsolacao2026_(w);
+      if (plano && plano.erro) plano = null;
+    }
+    jogosDaSemana2026_(data, plano).forEach(({ game, gameType }) => {
+      if (game.length !== 2) return;
+      // Jogo de playoff pelo matchup_id; os de consolação do Sleeper não valem
+      // (sem plano, a consolação daquela semana ainda não está definida)
+      const rotulo = gameType ? { gameType } : rotuloDoJogo2026_(w, { matchupId: game[0].matchup_id });
+      if (!rotulo) return;
+      linhas.push({ ano, w, a: nomeDoRoster2026_(game[0].roster_id), b: nomeDoRoster2026_(game[1].roster_id), tipo: rotulo.gameType });
+    });
+  }
+  if (!linhas.length) { Logger.log(`[CALENDAR] O Sleeper não devolveu confrontos de ${ano}.`); return; }
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('CALENDAR');
+  if (!sh) { sh = ss.insertSheet('CALENDAR'); sh.getRange(1, 1, 1, 4).setValues([['Season', 'Week', 'Team A', 'Team B']]); }
+  const values = sh.getDataRange().getValues();
+  const header = values[0].map(h => String(h || '').trim());
+  const col = k => header.findIndex(h => h.toLowerCase() === k.toLowerCase());
+  const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType');
+  if (iS < 0 || iW < 0 || iA < 0 || iB < 0) { Logger.log('[CALENDAR] ✖ A aba CALENDAR precisa das colunas Season, Week, Team A e Team B.'); return; }
+  const outras = values.slice(1).filter(r => parseInt(r[iS]) !== ano && r.some(c => c !== ''));
+  const novas = linhas.map(x => {
+    const r = header.map(() => '');
+    r[iS] = x.ano; r[iW] = x.w; r[iA] = x.a; r[iB] = x.b;
+    if (iT >= 0) r[iT] = x.tipo;
+    return r;
+  });
+  const tudo = [header].concat(outras, novas);
+  sh.getRange(1, 1, Math.max(values.length, tudo.length), header.length).clearContent();
+  sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
+  PropertiesService.getScriptProperties().setProperty('CALENDARIO_ATUALIZADO_EM', String(Date.now()));
+  Logger.log(`[CALENDAR] ${novas.length} confronto(s) de ${ano} gravados (semanas ${linhas[0].w} a ${linhas[linhas.length - 1].w}).`);
+}
+
+// =============================================================================
+// CLASSIFICAÇÃO FINAL (coluna Standing da TEAM_HISTORY_RAW)
+// -----------------------------------------------------------------------------
+// Sai dos jogos decisivos gravados na GAME_FACTS_ALL:
+//   Tapitas Bowl → 1º/2º · 3rd Place → 3º/4º · 5th Place → 5º/6º
+//   7th Place (vencedor) → 7º · 8th Place (vencedor) → 8º
+//   Unicórnio → 9º (vencedor) / 10º (perdedor)
+// Escreve só nas linhas da temporada que já existem na TEAM_HISTORY_RAW e só
+// onde a célula está vazia (nunca por cima de fórmula ou de valor seu). Na
+// mão: preencheClassificacao(ano) por outra função, ex. function x() {
+// preencheClassificacao(2026) }.
+// =============================================================================
+function temFinalImportada2026_(ano) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL');
+  if (!sh || sh.getLastRow() < 2) return false;
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues().some(r => parseInt(r[0]) === Number(ano) && String(r[9]).trim() === 'Tapitas Bowl');
+}
+
+function classificacaoFinal2026_(ano) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL');
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 10).getValues().filter(r => parseInt(r[0]) === Number(ano));
+  const lugar = { 'Tapitas Bowl': [1, 2], '3rd Place': [3, 4], '5th Place': [5, 6], '7th Place': [7, null], '8th Place': [8, null], 'Unicórnio': [9, 10] };
+  const pos = {};
+  rows.forEach(r => {
+    const tipo = String(r[9]).trim(), time = String(r[2]).trim(), res = String(r[6]).trim();
+    if (!lugar[tipo] || !time) return;
+    const p = res === 'W' ? lugar[tipo][0] : res === 'L' ? lugar[tipo][1] : null;
+    if (p) pos[time] = p;
+  });
+  return pos;
+}
+
+function preencheClassificacao(ano) {
+  const r = preencheClassificacao2026_(Number(ano) || CONFIG_2026.YEAR);
+  Logger.log(`[CLASSIFICAÇÃO] ${r.ok ? '✔' : '✖'} ${r.texto}`);
+}
+
+function preencheClassificacao2026_(ano) {
+  const pos = classificacaoFinal2026_(ano);
+  const times = Object.keys(pos);
+  const usados = new Set(times.map(t => pos[t]));
+  if (times.length !== 10 || usados.size !== 10) {
+    return { ok: false, texto: `${ano}: só consegui a posição de ${times.length} time(s) pelos jogos decisivos (${times.map(t => `${pos[t]}º ${t}`).join(', ')}).` };
+  }
+  const lista = times.sort((a, b) => pos[a] - pos[b]).map(t => `${pos[t]}º ${t}`).join('\n');
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('TEAM_HISTORY_RAW');
+  if (!sh) return { ok: false, texto: `aba TEAM_HISTORY_RAW não encontrada. Classificação de ${ano}:\n${lista}` };
+  const range = sh.getDataRange();
+  const values = range.getValues();
+  const formulas = range.getFormulas();
+  const header = values[0].map(h => String(h || '').trim().toLowerCase());
+  const iS = header.indexOf('season'), iT = header.indexOf('team'), iP = header.indexOf('standing');
+  if (iS < 0 || iT < 0 || iP < 0) return { ok: false, texto: `a TEAM_HISTORY_RAW precisa das colunas Season, Team e Standing. Classificação de ${ano}:\n${lista}` };
+  const achados = new Set(), mudou = [], diferentes = [];
+  values.forEach((r, i) => {
+    if (i === 0 || parseInt(r[iS]) !== Number(ano)) return;
+    const time = String(r[iT]).trim();
+    if (!(time in pos)) return;
+    achados.add(time);
+    if (formulas[i][iP]) return;
+    if (r[iP] === '' || r[iP] === null) { sh.getRange(i + 1, iP + 1).setValue(pos[time]); mudou.push(time); }
+    else if (Number(r[iP]) !== pos[time]) diferentes.push(`${time} (planilha ${r[iP]}, jogos ${pos[time]})`);
+  });
+  const faltam = times.filter(t => !achados.has(t));
+  if (faltam.length) return { ok: false, texto: `a TEAM_HISTORY_RAW não tem linha de ${ano} para: ${faltam.join(', ')}. Crie as linhas e rode de novo. Classificação:\n${lista}` };
+  return { ok: true, texto: `${lista}${diferentes.length ? `\n\nJá estava diferente na planilha (não mexi): ${diferentes.join('; ')}` : ''}` };
+}
+
+// =============================================================================
+// TAG_OK DA DRAFT_BOARD
+// -----------------------------------------------------------------------------
+// "sim" = o jogador terminou a temporada no elenco do time que o draftou (pode
+// receber a tag no ano seguinte); "não" = não terminou. Pelo Sleeper (picks do
+// draft e elencos no fim da temporada), sem comparar nomes. Só preenche células
+// vazias: a "tag" que você escreve (tag do ano anterior) não muda. Sozinho
+// quando a temporada acaba no Sleeper; na mão: preencheTagOk(ano) por outra
+// função, ex. function x() { preencheTagOk(2025) }.
+// =============================================================================
+function preencheTagOk(ano) {
+  const r = preencheTagOk2026_(Number(ano) || CONFIG_2026.YEAR);
+  Logger.log(`[TAG_OK] ${r.ok ? '✔' : '✖'} ${r.texto}`);
+}
+
+function preencheTagOk2026_(ano) {
+  const leagueId = ligaDoSleeperPorAno2026_(ano);
+  if (!leagueId) return { ok: false, texto: `não achei a liga de ${ano} no Sleeper` };
+  const drafts = fetchSleeper2026(`/league/${leagueId}/drafts`) || [];
+  const d = drafts.find(x => String(x.season) === String(ano)) || drafts[0];
+  const picks = d ? fetchSleeper2026(`/draft/${d.draft_id}/picks`) : null;
+  const rosters = fetchSleeper2026(`/league/${leagueId}/rosters`);
+  if (!picks || !rosters) return { ok: false, texto: `não consegui ler o draft ou os elencos de ${ano} no Sleeper` };
+  const elenco = {};
+  rosters.forEach(r => { elenco[String(r.roster_id)] = new Set((r.players || []).map(String)); });
+  const porPick = {};
+  picks.forEach(p => { porPick[Number(p.pick_no)] = elenco[String(p.roster_id)] && elenco[String(p.roster_id)].has(String(p.player_id)) ? 'sim' : 'não'; });
+
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DRAFT_BOARD');
+  if (!sh || sh.getLastRow() < 2) return { ok: false, texto: 'aba DRAFT_BOARD vazia' };
+  const values = sh.getDataRange().getValues();
+  const header = values[0].map(h => String(h || '').trim());
+  const iS = header.indexOf('Season'), iP = header.indexOf('Pick');
+  let iTag = header.indexOf('Tag_Ok');
+  if (iS < 0 || iP < 0) return { ok: false, texto: 'a DRAFT_BOARD precisa das colunas Season e Pick' };
+  if (iTag < 0) { iTag = header.length; sh.getRange(1, iTag + 1).setValue('Tag_Ok'); }
+  let sim = 0, nao = 0, mantidas = 0;
+  values.forEach((r, i) => {
+    if (i === 0 || parseInt(r[iS]) !== Number(ano)) return;
+    const atual = String(r[iTag] == null ? '' : r[iTag]).trim();
+    if (atual) { mantidas++; return; }
+    const v = porPick[Number(r[iP])];
+    if (!v) return;
+    sh.getRange(i + 1, iTag + 1).setValue(v);
+    if (v === 'sim') sim++; else nao++;
+  });
+  return { ok: true, texto: `Tag_Ok de ${ano}: ${sim} "sim", ${nao} "não"${mantidas ? `, ${mantidas} já preenchida(s) mantida(s)` : ''}.` };
 }
 
 function draftJaImportado2026_(ano) {
