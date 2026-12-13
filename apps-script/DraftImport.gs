@@ -260,6 +260,8 @@ function fetchSleeperDraft(year) {
     return picks
   }
 
+  // Rookie que ainda não está na _PLAYER_CACHE: atualiza a aba antes
+  if (typeof garanteJogadoresNoCache2026_ === 'function') garanteJogadoresNoCache2026_(draftPicks.map(p => p.player_id), getDraftPlayerDict())
   const playerDict = getDraftPlayerDict()
   // Mesmos números de roster da importação semanal (SLEEPER_TEAM_MAP_2026)
   const teamMap = typeof SLEEPER_TEAM_MAP_2026 !== 'undefined' ? SLEEPER_TEAM_MAP_2026 : {}
@@ -286,14 +288,18 @@ function fetchSleeperDraft(year) {
   return picks
 }
 
+// Nome: coluna B da _PLAYER_CACHE (como sempre foi). Posição: pela coluna
+// "position" do cabeçalho (antes era fixo na coluna F)
 function getDraftPlayerDict() {
   const ss = SpreadsheetApp.getActiveSpreadsheet()
   const cacheSheet = ss.getSheetByName('_PLAYER_CACHE')
   if (!cacheSheet || cacheSheet.getLastRow() < 2) return {}
   const data = cacheSheet.getDataRange().getValues()
+  const head = data[0].map(h => String(h || '').trim().toLowerCase())
+  const iPos = head.indexOf('position') >= 0 ? head.indexOf('position') : (head.indexOf('pos') >= 0 ? head.indexOf('pos') : 5)
   const dict = {}
   for (let i = 1; i < data.length; i++) {
-    dict[String(data[i][0])] = { name: data[i][1], pos: data[i][5] } // pos agora vem da coluna F
+    dict[String(data[i][0])] = { name: data[i][1], pos: data[i][iPos] }
   }
   return dict
 }

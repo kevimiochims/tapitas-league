@@ -249,6 +249,10 @@ function executaAutomacaoSemanal2026() {
     }
 
     const playerDict = getPlayerDict2026();
+    // Jogador novo no Sleeper (rookie, contratado) que ainda não está na
+    // _PLAYER_CACHE: atualiza a aba antes de gravar, para não sair "ID:1234"
+    const daSemana = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${currentWeek}`) || [];
+    garanteJogadoresNoCache2026_(daSemana.reduce((ids, m) => ids.concat(m.players || []), []), playerDict);
 
     // A semana só entra quando o placar é final (AutoSub incluído). Ver
     // semanaProntaParaImportar2026_ logo abaixo desta função.
@@ -793,6 +797,96 @@ function deleteIncompleteWeekRows(sheet, year, week) {
     }
   }
   return apagadas;
+}
+
+// =============================================================================
+// _PLAYER_CACHE AUTOMÁTICA
+// -----------------------------------------------------------------------------
+// A aba _PLAYER_CACHE (um jogador por linha: player_id, nomes, posição, time...)
+// é usada pela importação, pelo draft e por várias páginas do site (nomes,
+// fotos, homônimos). Ela se atualiza sozinha quando aparece um jogador que
+// ainda não está nela (importação da semana e do draft). Para atualizar na mão:
+// atualizaPlayerCache().
+// - Jogador novo: linha nova com todas as colunas que a aba tiver.
+// - Jogador que já está na aba: só time, status, lesão, experiência, idade e
+//   ranking são atualizados. Nomes NÃO mudam (a GAME_FACTS_ALL usa esses nomes).
+// - Jogadores antigos que o Sleeper não tem mais continuam na aba.
+// As colunas e a ordem delas são as que já existem na aba (nada é apagado).
+// =============================================================================
+const CACHE_COLUNAS_PADRAO_2026 = ['player_id', 'name', 'full_name', 'first_name', 'last_name', 'position', 'team', 'status', 'injury_status', 'years_exp', 'age', 'search_rank', 'search_full_name'];
+const CACHE_COLUNAS_QUE_MUDAM_2026 = ['team', 'status', 'injury_status', 'years_exp', 'age', 'search_rank'];
+
+function atualizaPlayerCache() {
+  const r = atualizaPlayerCache2026_();
+  Logger.log(r.erro ? `[CACHE] ✖ ${r.erro}` : `[CACHE] _PLAYER_CACHE atualizada: ${r.novos} jogador(es) novo(s), ${r.atualizados} com time/status atualizado (${r.total} no total).`);
+}
+
+// Se faltar algum dos ids na _PLAYER_CACHE, atualiza a aba e completa o
+// playerDict (o mesmo objeto). Devolve true se atualizou.
+function garanteJogadoresNoCache2026_(ids, playerDict) {
+  const faltam = Array.from(new Set((ids || []).map(String))).filter(id => id && id !== '0' && !playerDict[id]);
+  if (!faltam.length) return false;
+  Logger.log(`[CACHE] ${faltam.length} jogador(es) fora da _PLAYER_CACHE (${faltam.slice(0, 8).join(', ')}${faltam.length > 8 ? '...' : ''}): atualizando a aba.`);
+  const r = atualizaPlayerCache2026_();
+  if (r.erro) { Logger.log(`[CACHE] ✖ ${r.erro}`); return false; }
+  Logger.log(`[CACHE] _PLAYER_CACHE atualizada: ${r.novos} jogador(es) novo(s).`);
+  const novo = getPlayerDict2026();
+  Object.keys(novo).forEach(k => { playerDict[k] = novo[k]; });
+  return true;
+}
+
+function atualizaPlayerCache2026_() {
+  const players = fetchSleeper2026('/players/nfl');
+  if (!players || typeof players !== 'object') return { erro: 'não consegui baixar os jogadores do Sleeper' };
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('_PLAYER_CACHE');
+  if (!sh) sh = ss.insertSheet('_PLAYER_CACHE');
+  const values = sh.getLastRow() ? sh.getDataRange().getValues() : [];
+  let header = values.length ? values[0].map(h => String(h || '').trim()) : [];
+  if (!header.filter(Boolean).length) header = CACHE_COLUNAS_PADRAO_2026.slice();
+  const keys = header.map(h => h.toLowerCase());
+  const iId = keys.indexOf('player_id') >= 0 ? keys.indexOf('player_id') : 0;
+
+  const valor = (p, id, k) => {
+    const nome = String(p.full_name || `${p.first_name || ''} ${p.last_name || ''}`).trim();
+    const pos = String(p.position || '').toUpperCase();
+    if (k === 'player_id') return id;
+    if (k === 'full_name') return nome;
+    if (k === 'name') {
+      // Forma curta, como a do site: "J. Allen" (defesa: "Denver Broncos")
+      const partes = nome.split(/\s+/);
+      return pos === 'DEF' || partes.length < 2 ? nome : `${partes[0].charAt(0)}. ${partes.slice(1).join(' ')}`;
+    }
+    if (k === 'pos') return p.position || '';
+    const v = p[k];
+    if (v == null) return '';
+    return Array.isArray(v) ? v.join(',') : (typeof v === 'object' ? '' : v);
+  };
+
+  const linhas = values.slice(1);
+  const porId = {};
+  linhas.forEach((r, i) => { porId[String(r[iId])] = i; });
+  let novos = 0, atualizados = 0;
+  Object.keys(players).forEach(id => {
+    const p = players[id] || {};
+    if (id in porId) {
+      const r = linhas[porId[id]];
+      let mudou = false;
+      keys.forEach((k, j) => {
+        if (CACHE_COLUNAS_QUE_MUDAM_2026.indexOf(k) < 0) return;
+        const v = valor(p, id, k);
+        if (String(r[j]) !== String(v)) { r[j] = v; mudou = true; }
+      });
+      if (mudou) atualizados++;
+    } else {
+      linhas.push(keys.map(k => valor(p, id, k)));
+      novos++;
+    }
+  });
+  const tudo = [header].concat(linhas.map(r => { const x = r.slice(0, header.length); while (x.length < header.length) x.push(''); return x; }));
+  sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
+  PropertiesService.getScriptProperties().setProperty('PLAYER_CACHE_ATUALIZADA_EM', String(Date.now()));
+  return { novos, atualizados, total: tudo.length - 1 };
 }
 
 // Lê a _PLAYER_CACHE dinamicamente pelo cabeçalho (em vez de índice fixo de
