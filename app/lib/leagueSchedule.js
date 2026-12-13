@@ -111,6 +111,10 @@ export function getSleeperWeek(week) {
       if (!groups.has(e.matchup_id)) groups.set(e.matchup_id, [])
       groups.get(e.matchup_id).push(side)
     })
+    // Playoffs e consolação antes de o Sleeper fechar a semana anterior: os
+    // confrontos dele ainda são provisórios (tabela da temporada regular)
+    const lastRegular = info?.playoffWeekStart ? info.playoffWeekStart - 1 : 17
+    if (week > lastRegular && info?.lastWeek != null && info.lastWeek < week - 1) return []
     let games = Array.from(groups.entries())
       .filter(([, teams]) => teams.length === 2)
       .map(([matchupId, teams]) => ({ matchupId, week: String(week), gameType: null, teams }))

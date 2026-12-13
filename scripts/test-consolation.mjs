@@ -132,7 +132,10 @@ function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false
   // Mesmas colunas da aba de verdade
   sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'full_name', 'position', 'name'],
     ...Object.entries(players).filter(([id]) => !dropIds.includes(id)).map(([id, p]) => [id, p.full_name, p.position, p.name])]))
-  sheets.set('GAME_FACTS_ALL', makeSheet('GAME_FACTS_ALL', [['Season', 'Week', 'Team', 'Opponent', 'PF', 'PA', 'Result', 'Margin', 'GameStage', 'GameType']]))
+  // Mesmo cabeçalho da planilha (buildHorizontalRow2026)
+  const gfHeader = ['Season', 'Week', 'Team', 'Opponent', 'PF', 'PA', 'Result', 'Margin', 'GameStage', 'GameType', 'Streak', 'Streak_Total', 'MaxPF', 'OppStreak', 'OppStreak_Total', 'OppMaxPF']
+  ;[['S', 13], ['B', 8], ['OS', 13], ['OB', 8]].forEach(([p, n]) => { for (let i = 1; i <= n; i++) gfHeader.push(`${p}${i}_Name`, `${p}${i}_Pts`) })
+  sheets.set('GAME_FACTS_ALL', makeSheet('GAME_FACTS_ALL', [gfHeader]))
   const ss = {
     getSheetByName: n => sheets.get(n) || null,
     insertSheet: n => { const s = makeSheet(n); sheets.set(n, s); return s },
@@ -515,6 +518,36 @@ check(`Tag_Ok de 2025: ${esperadoSim} "sim" (terminaram no elenco de quem drafto
   assert.equal(db.filter(r => r[0] === 2025 && r[6] === 'não').length, 179 - esperadoSim)
   assert.equal(db.find(r => r[0] === 2025 && r[2] === 1)[6], 'tag')
   assert.equal(db.find(r => r[0] === 2024)[6], '')
+})
+
+check('CALENDAR mantém só as colunas que a aba já tinha', () => {
+  assert.ok(cal.every(r => r.length === 4), `linha com ${Math.max(...cal.map(r => r.length))} colunas`)
+})
+fim.context.__week = 15
+fim.sheets.get('CALENDAR').data.splice(0)
+fim.sheets.get('CALENDAR').data.push(['Season', 'Week', 'Team A', 'Team B'])
+// Sleeper com a semana 14 ainda aberta: semanas 15 a 17 não podem entrar
+const aberta = runAppsScript({ leagueOverrides: { last_scored_leg: 13 }, extra: p => (/^\/league\/\d+\/matchups\/([1-9]|1[0-3])$/.test(p) ? [] : /^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+aberta.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B']]))
+aberta.context.atualizaCalendario()
+check('CALENDAR com a semana 14 em aberto: nada das semanas 15 a 17 (confrontos provisórios do Sleeper)', () => {
+  const d = aberta.sheets.get('CALENDAR').data
+  assert.ok(d.slice(1).every(r => r[1] <= 14), d.slice(1).map(r => r.join(' ')).join('; '))
+  assert.equal(d.length - 1, 5)
+})
+
+// Tag_Ok dos anos do NFL.com: pela última escalação na GAME_FACTS_ALL.
+// Conferido com 2025, que tem a resposta exata do Sleeper.
+const players25 = load('players.json')
+fim.sheets.set('DRAFT_BOARD', makeSheet('DRAFT_BOARD', [['Season', 'Round', 'Pick', 'Team', 'Player', 'Position', 'Tag_Ok'],
+  ...draftPicks2025.map(p => [2025, p.round, p.pick_no, NAMES[p.roster_id], players25[p.player_id]?.full_name || `Fora ${p.player_id}`, players25[p.player_id]?.position || '', ''])]))
+const pela = fim.context.preencheTagOkPelaPlanilha2026_(2025)
+const dbp = fim.sheets.get('DRAFT_BOARD').data.slice(1)
+const certo = dbp.filter((r, k) => (r[6] === 'sim') === ros[draftPicks2025[k].roster_id].has(draftPicks2025[k].player_id)).length
+console.log(`  (pela planilha, 2025: ${certo} de ${dbp.length} iguais ao Sleeper)`)
+check('Tag_Ok pela GAME_FACTS_ALL bate com o Sleeper em pelo menos 95% das picks de 2025', () => {
+  assert.ok(pela.ok, pela.texto)
+  assert.ok(certo / dbp.length >= 0.95, `${certo}/${dbp.length}`)
 })
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
