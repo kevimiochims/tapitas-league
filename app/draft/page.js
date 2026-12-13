@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, useRef, Fragment } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 import PlayerCutout from '../components/PlayerCutout'
-import { BrandBackdrop, SummaryButton, PageShell, CardShell, StatRow, Tabs, FilterBar, FilterPill, SearchInput, Tag, PositionBadge, TeamLogo } from '../components/ui'
+import { BrandBackdrop, SummaryButton, PageShell, CardShell, StatRow, Tabs, FilterBar, FilterPill, SearchInput, PositionBadge, TeamLogo } from '../components/ui'
 import SummaryDrawer from '../components/SummaryDrawer'
 import { useDrawer } from '../context/DrawerContext'
 import { DRAFT_PHOTOS } from '../config/draftPhotos'
@@ -727,7 +727,7 @@ export default function DraftPage() {
                                                                 {picks.map((pick) => {
                                                                     const pickInRound = teams.length ? ((pick.pick - 1) % teams.length) + 1 : pick.pick
                                                                     return (
-                                                                        <div key={pick.pick} className={`relative rounded-lg p-2 ${pick.tagged ? 'bg-[#FDECEE]' : pick.tagOk ? 'bg-[#E8F5EC]' : 'bg-[#F4F5F7]'}`}>
+                                                                        <div key={pick.pick} className={`relative rounded-lg p-2 ${pick.tagged ? 'bg-[#F9CFD4] ring-1 ring-inset ring-[#D01F2D]' : pick.tagOk ? 'bg-[#C9EBD3] ring-1 ring-inset ring-[#1E8E3E]' : 'bg-[#F4F5F7]'}`}>
                                                                             {pick.tagged && (
                                                                                 <span title={`Tag de ${Number(season) - 1}: não pode ser tag em ${tagSeason}`} className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#D01F2D] text-[9px] font-bold text-white">T</span>
                                                                             )}
@@ -781,15 +781,15 @@ export default function DraftPage() {
                                     </thead>
                                     <tbody>
                                         {filteredSeasonPicks.map((pick, i) => (
-                                            <tr key={`${pick.pick}-${i}`} className={`border-b border-[#F1F2F4] transition-colors hover:bg-[#F7F8FA] ${pick.tagged ? 'bg-[#FFF5F6]' : pick.tagOk ? 'bg-[#F3FAF5]' : ''}`}>
+                                            <tr key={`${pick.pick}-${i}`} className={`border-b border-[#F1F2F4] transition-colors hover:bg-[#F7F8FA] ${pick.tagged ? 'bg-[#FBDCE0] shadow-[inset_3px_0_0_#D01F2D]' : pick.tagOk ? 'bg-[#D7F0DF] shadow-[inset_3px_0_0_#1E8E3E]' : ''}`}>
                                                 <td className="px-3 py-2.5 text-[13px] font-semibold tabular-nums text-[#111] lg:px-4">#{pick.pick}</td>
                                                 <td className="px-3 py-2.5 text-[13px] tabular-nums text-[#6B7280] lg:px-4">R{pick.round}</td>
                                                 <td className="px-3 py-2.5 lg:px-4">
                                                     <div className="flex min-w-0 items-center gap-2.5">
                                                         <PlayerAvatar pick={pick} player={pick.player} playerLookup={playerLookup} size="sm" />
                                                         <span className="truncate text-[13px] font-medium text-[#111]">{pick.player}</span>
-                                                        {pick.tagged && <Tag tone="red">Tag {Number(season) - 1}</Tag>}
-                                                        {pick.tagOk && !pick.tagged && <Tag tone="green">Tag OK</Tag>}
+                                                        {pick.tagged && <span className="inline-flex items-center whitespace-nowrap rounded bg-[#D01F2D] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">Tag {Number(season) - 1}</span>}
+                                                        {pick.tagOk && !pick.tagged && <span className="inline-flex items-center whitespace-nowrap rounded bg-[#1E8E3E] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">Tag OK</span>}
                                                     </div>
                                                 </td>
                                                 <td className="px-3 py-2.5 lg:px-4"><PositionBadge position={pick.position} /></td>
