@@ -124,12 +124,12 @@ function makeSheet(name, rows = []) {
   return sheet
 }
 
-function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false, extra = null, files = [] } = {}) {
+function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false, extra = null, files = [], dropIds = [] } = {}) {
   const sheets = new Map()
   const players = load('players.json')
   // Posição na coluna F, como na planilha (o DraftImport lê a coluna F)
   sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'name', 'full_name', 'team', 'status', 'position'],
-    ...Object.entries(players).map(([id, p]) => [id, p.name, p.full_name, '', '', p.position])]))
+    ...Object.entries(players).filter(([id]) => !dropIds.includes(id)).map(([id, p]) => [id, p.name, p.full_name, '', '', p.position])]))
   sheets.set('GAME_FACTS_ALL', makeSheet('GAME_FACTS_ALL', [['Season', 'Week', 'Team', 'Opponent', 'PF', 'PA', 'Result', 'Margin', 'GameStage', 'GameType']]))
   const ss = {
     getSheetByName: n => sheets.get(n) || null,
@@ -380,6 +380,49 @@ check('draft ainda em andamento: não grava nada', () => {
   assert.equal(drafting.sheets.get('DRAFT_BOARD').data.length, 1)
   assert.ok(drafting.logs.some(l => l.includes('ainda não terminou')))
 })
+
+console.log('\n8) _PLAYER_CACHE automática')
+// Dois jogadores escalados na semana 14 ainda não estão na aba
+const m14 = load('matchups_14.json')
+const starterIds = m14.flatMap(e => e.starters).filter(id => /^\d+$/.test(id))
+const dropIds = starterIds.slice(0, 2)
+const kept = starterIds[5]
+const allPlayers = load('players.json')
+const sleeperPlayers = () => {
+  const out = {}
+  Object.entries(allPlayers).forEach(([id, p]) => {
+    const [first, ...rest] = p.full_name.split(' ')
+    out[id] = { player_id: id, full_name: id === kept ? 'Nome Mudado' : p.full_name, first_name: first, last_name: rest.join(' '), position: p.position, team: 'XXX', status: 'Active', fantasy_positions: [p.position] }
+  })
+  return out
+}
+const cacheRun = runAppsScript({ dropIds, extra: p => (p === '/players/nfl' ? sleeperPlayers() : undefined) })
+cacheRun.context.__importa(14)
+const cacheSheet = cacheRun.sheets.get('_PLAYER_CACHE').data
+const cacheRow = id => cacheSheet.find(r => String(r[0]) === id)
+check('importação acha jogador fora da aba, atualiza a _PLAYER_CACHE e grava o nome certo', () => {
+  assert.ok(cacheRun.fetched.includes('/players/nfl'))
+  dropIds.forEach(id => {
+    const r = cacheRow(id)
+    assert.ok(r, `jogador ${id} não entrou na aba`)
+    assert.equal(r[2], allPlayers[id].full_name)
+    assert.equal(r[1], allPlayers[id].full_name.split(' ')[0][0] + '. ' + allPlayers[id].full_name.split(' ').slice(1).join(' '))
+    assert.equal(r[5], allPlayers[id].position)
+  })
+  const rows = gamesOf(cacheRun.sheets, 14)
+  assert.equal(rows.length, 10)
+  assert.ok(!rows.some(r => r.some(c => String(c).startsWith('ID:'))), 'ainda há ID: na GAME_FACTS_ALL')
+})
+check('jogador que já estava: nome não muda, time e status atualizam', () => {
+  const r = cacheRow(kept)
+  assert.equal(r[2], allPlayers[kept].full_name)
+  assert.equal(r[3], 'XXX')
+  assert.equal(r[4], 'Active')
+  assert.equal(cacheSheet[0].join('|'), 'player_id|name|full_name|team|status|position')
+})
+const noRefresh = runAppsScript({ extra: p => (p === '/players/nfl' ? sleeperPlayers() : undefined) })
+noRefresh.context.__importa(14)
+check('sem jogador novo, a aba não é baixada de novo', () => assert.ok(!noRefresh.fetched.includes('/players/nfl')))
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
 process.exit(failures ? 1 : 0)
