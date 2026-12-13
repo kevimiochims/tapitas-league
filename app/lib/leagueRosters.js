@@ -7,7 +7,39 @@ import { isFullNameFacts } from './factsNames'
 // de cada franquia na aba GAME_FACTS_ALL. Os nomes da planilha viram IDs do
 // Sleeper pela aba _PLAYER_CACHE.
 
-export const SLEEPER_LEAGUE_ID = '1361545167261138944'
+const API = 'https://api.sleeper.app/v1'
+
+// Liga do Sleeper. Ele cria uma liga nova a cada temporada (renovação), ligada
+// à anterior por previous_league_id. Partimos da última liga conhecida e
+// procuramos, nas ligas dos donos, a da temporada seguinte. Ela passa a valer
+// quando o draft começa (antes disso está vazia). Não precisa editar a cada
+// ano. A mesma busca existe no Apps Script (ligaAtualSleeper2026_).
+export const SLEEPER_BASE_LEAGUE = { id: '1361545167261138944', season: 2026 }
+
+async function nextSleeperLeague({ id, season }) {
+  const users = await fetchJson(`${API}/league/${id}/users`).catch(() => [])
+  const list = Array.isArray(users) ? users : []
+  const ordered = [...list.filter(u => u?.is_owner), ...list.filter(u => !u?.is_owner)].slice(0, 4)
+  for (const u of ordered) {
+    const leagues = await fetchJson(`${API}/user/${u.user_id}/leagues/nfl/${season + 1}`).catch(() => [])
+    const found = (Array.isArray(leagues) ? leagues : []).find(l => String(l?.previous_league_id) === String(id))
+    if (found) return { id: String(found.league_id), season: Number(found.season), status: found.status }
+  }
+  return null
+}
+
+// id da liga da temporada atual (guardado 6 h)
+export function getSleeperLeagueId() {
+  return cached('sleeper:current-league', 6 * 3600, async () => {
+    let current = SLEEPER_BASE_LEAGUE
+    for (let i = 0; i < 5; i++) {
+      const next = await nextSleeperLeague(current)
+      if (!next || next.status === 'pre_draft') break
+      current = next
+    }
+    return current.id
+  })
+}
 
 export function normalizePlayerKey(value) {
   return String(value || '')
@@ -104,7 +136,7 @@ const teamKey = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g
 // feita pelos jogadores em comum com a última escalação de cada franquia (mais
 // robusto que comparar nomes); o nome do time no Sleeper é o plano B.
 async function getSleeperRosters(sheetRosters) {
-  const base = `https://api.sleeper.app/v1/league/${SLEEPER_LEAGUE_ID}`
+  const base = `${API}/league/${await getSleeperLeagueId()}`
   const [rosters, users, sheetNames] = await Promise.all([fetchJson(`${base}/rosters`), fetchJson(`${base}/users`), getSheetNames()])
   if (!Array.isArray(rosters) || !rosters.length) throw new Error('Sleeper league has no rosters')
 

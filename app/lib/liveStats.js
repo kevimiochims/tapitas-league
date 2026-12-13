@@ -1,5 +1,5 @@
 import { cached, fetchJson } from './cache'
-import { SLEEPER_LEAGUE_ID } from './leagueRosters'
+import { getSleeperLeagueId } from './leagueRosters'
 
 // Pontos ao vivo e projeções por jogador, calculados com as regras de
 // pontuação da liga. As estatísticas ao vivo do Sleeper (api.sleeper.com/stats)
@@ -14,7 +14,7 @@ const POSITIONS = ['QB', 'RB', 'WR', 'TE', 'K', 'DEF'].map(p => `position[]=${p}
 function getScoringBySeason() {
   return cached('sleeper:scoring-by-season', 6 * 3600, async () => {
     const bySeason = {}
-    let id = SLEEPER_LEAGUE_ID
+    let id = await getSleeperLeagueId()
     let earliest = null
     for (let i = 0; i < 15 && id && id !== '0'; i++) {
       const league = await fetchJson(`https://api.sleeper.app/v1/league/${id}`)

@@ -1,0 +1,315 @@
+// =============================================================================
+// TAPITAS LEAGUE — IMPORTAÇÃO DO DRAFT BOARD (NFL.com Auction + Sleeper)
+// -----------------------------------------------------------------------------
+// Todo ano: depois que o draft do Sleeper TERMINAR, rode importDraftBoard().
+// Não precisa editar nada: a temporada e a liga são as atuais do Sleeper (ver
+// "LIGA DO SLEEPER" no rotina-semanal-2026.gs, que precisa estar no mesmo
+// projeto). Se precisar refazer: clearDraftYear() e depois importDraftBoard().
+//
+// Para importar um ano antigo, ponha o ano em YEAR_TO_RUN (ex.: 2024) e volte
+// para null depois. Anos do NFL.com (até 2024) precisam do cookie do NFL.com na
+// propriedade do script NFL_COOKIE (Configurações do projeto → Propriedades
+// do script). Nunca cole o cookie no código.
+// =============================================================================
+
+const DRAFT_CONFIG = {
+  // null = temporada atual da liga no Sleeper
+  YEAR_TO_RUN: null,
+
+  // De 2025 em diante é Sleeper; antes, NFL.com
+  FIRST_SLEEPER_YEAR: 2025,
+
+  DRAFT_PAGES: {
+    2014: 27, 2015: 27, 2016: 27, 2021: 27,
+    2022: 27, 2023: 27, 2024: 27
+  },
+}
+
+const DRAFT_NFL_TEAM_MAP = {
+  'I amMegatron': 'I am Megatron',
+  'Tackle': 'OldBrady',
+  'Ganja Legalized': 'Ocupa e Resiste',
+  'Ocupa & Resiste': 'Ocupa e Resiste',
+  'Howmuchyoutruckyoucomethisaqui': 'Howmuch',
+  'H-lera do Mahl': 'H-Lera do Mahl',
+  'Rincao Del Rey Settlers': 'Rincao Settlers',
+  'pequers verde': 'Pequers Verde',
+}
+
+function getDraftLeagueIdForYear(year) {
+  if (year === 2015 || year === 2016) return '3650282'
+  return '3027984'
+}
+
+function draftYear_() {
+  if (DRAFT_CONFIG.YEAR_TO_RUN) return Number(DRAFT_CONFIG.YEAR_TO_RUN)
+  if (typeof CONFIG_2026 === 'undefined') throw new Error('Precisa do rotina-semanal-2026.gs no mesmo projeto (ou ponha o ano em YEAR_TO_RUN).')
+  return Number(CONFIG_2026.YEAR)
+}
+
+function draftPlatform_(year) {
+  return year >= DRAFT_CONFIG.FIRST_SLEEPER_YEAR ? 'SLEEPER' : 'NFL'
+}
+
+
+// =============================================================================
+// FUNÇÃO PRINCIPAL
+// =============================================================================
+
+function importDraftBoard() {
+  const year = draftYear_()
+  const platform = draftPlatform_(year)
+
+  Logger.log(`=== Iniciando Importação do Draft: ${year} (${platform}) ===`)
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  let draftSheet = ss.getSheetByName('DRAFT_BOARD')
+
+  if (!draftSheet) {
+    draftSheet = ss.insertSheet('DRAFT_BOARD')
+    draftSheet.getRange(1, 1, 1, 6).setValues([['Season', 'Round', 'Pick', 'Team', 'Player', 'Position']])
+    Logger.log('Aba DRAFT_BOARD criada.')
+  }
+
+  const lastRow = draftSheet.getLastRow()
+  if (lastRow > 1) {
+    const existingData = draftSheet.getRange(2, 1, lastRow - 1, 1).getValues()
+    const alreadyExists = existingData.some(r => parseInt(r[0]) === year)
+    if (alreadyExists) {
+      Logger.log(`[AVISO] Draft de ${year} já existe. Rode clearDraftYear() primeiro.`)
+      return
+    }
+  }
+
+  let picks = []
+
+  if (platform === 'SLEEPER') {
+    picks = fetchSleeperDraft(year)
+  } else {
+    picks = fetchNFLDraft(year)
+  }
+
+  if (picks.length === 0) {
+    Logger.log(`[AVISO] Nenhuma pick encontrada para ${year}.`)
+    return
+  }
+
+  const rows = picks.map(p => [p.season, p.round, p.pick, p.team, p.player, p.position])
+  draftSheet.getRange(draftSheet.getLastRow() + 1, 1, rows.length, 6).setValues(rows)
+
+  Logger.log(`=== SUCESSO: ${picks.length} picks do draft de ${year} inseridas! ===`)
+}
+
+// =============================================================================
+// NFL.COM — AUCTION DRAFT
+// =============================================================================
+
+function fetchNFLDraft(year) {
+  const picks = []
+  const leagueId = getDraftLeagueIdForYear(year)
+  const totalPages = DRAFT_CONFIG.DRAFT_PAGES[year] || 15
+  const isAuction = year === 2014
+  const cookie = PropertiesService.getScriptProperties().getProperty('NFL_COOKIE')
+  if (!cookie) {
+    Logger.log('[ERRO] Falta o cookie do NFL.com: crie a propriedade do script NFL_COOKIE (Configurações do projeto → Propriedades do script).')
+    return picks
+  }
+
+  Logger.log(`Buscando draft NFL.com | League: ${leagueId} | Ano: ${year} | Auction: ${isAuction}`)
+
+  const options = {
+    muteHttpExceptions: true,
+    headers: {
+      'User-Agent': 'Mozilla/5.0',
+      'Cookie': cookie
+    }
+  }
+
+  for (let page = 1; page <= totalPages; page++) {
+    const tab = isAuction ? 'nomination' : 'round'
+    const url = `https://fantasy.nfl.com/league/${leagueId}/history/${year}/draftresults?draftResultsDetail=${page}&draftResultsTab=${tab}&draftResultsType=results`
+
+    try {
+      const response = UrlFetchApp.fetch(url, options)
+      if (response.getResponseCode() !== 200) {
+        Logger.log(`[AVISO] Página ${page} retornou status ${response.getResponseCode()}`)
+        break
+      }
+
+      const html = response.getContentText()
+      const picksBeforePage = picks.length
+
+      // Para auction (2014): split por isAuction
+      // Para snake (2021+): split por <li class=""> ou <li class="odd"> etc
+      let liParts = []
+
+      if (isAuction) {
+        liParts = html.split('<li class="isAuction')
+      } else {
+        // Snake draft — picks são <li com span class="count">
+        liParts = html.split('<span class="count">')
+        // Remove o primeiro elemento (antes da primeira pick)
+        liParts.shift()
+        // Reconstrói com o marcador para manter o mesmo fluxo
+        liParts = liParts.map(p => '<span class="count">' + p)
+      }
+
+      for (let i = isAuction ? 1 : 0; i < liParts.length; i++) {
+        const li = liParts[i]
+
+        // Número da pick
+        const pickNumMatch = li.match(/<span class="count">(\d+)\.<\/span>/)
+        if (!pickNumMatch) continue
+        const pickNum = parseInt(pickNumMatch[1])
+
+        // Nome do jogador
+        const playerMatch = li.match(/class="playerCard playerName playerNameFull[^"]*"[^>]*>([^<]+)</)
+        if (!playerMatch) continue
+        const player = playerMatch[1].trim()
+
+        // Posição
+        const posMatch = li.match(/<em>([A-Z/]+)\s*-\s*[A-Z]+<\/em>/)
+        let pos = posMatch ? posMatch[1].trim() : ''
+        if (pos === 'D/ST' || pos === 'DST') pos = 'DEF'
+
+        // Time
+        const teamMatch = li.match(/class="teamName teamId-\d+"[^>]*>([^<]+)</)
+        const rawTeam = teamMatch ? teamMatch[1].trim() : ''
+        const team = DRAFT_NFL_TEAM_MAP[rawTeam] || rawTeam
+
+        // Round
+        const numTeams = 10
+        const round = Math.ceil(pickNum / numTeams)
+
+        if (!player || !team) continue
+
+        picks.push({
+          season: year,
+          round: round,
+          pick: pickNum,
+          team: team,
+          player: player,
+          position: pos
+        })
+
+        Logger.log(`Pick ${pickNum} | R${round} | ${team} | ${player} | ${pos}`)
+      }
+
+      if (picks.length === picksBeforePage) {
+        Logger.log(`Página ${page} sem picks novas — encerrando.`)
+        break
+      }
+
+      Utilities.sleep(300)
+
+    } catch (e) {
+      Logger.log(`[ERRO] Página ${page}: ${e.message}`)
+    }
+  }
+
+  picks.sort((a, b) => a.pick - b.pick)
+  Logger.log(`Total: ${picks.length} picks encontradas`)
+  return picks
+}
+
+// =============================================================================
+// SLEEPER
+// =============================================================================
+
+function fetchSleeperEndpoint(endpoint) {
+  const base = 'https://api.sleeper.app/v1'
+  const response = UrlFetchApp.fetch(base + endpoint, { muteHttpExceptions: true })
+  if (response.getResponseCode() !== 200) return null
+  return JSON.parse(response.getContentText())
+}
+
+function fetchSleeperDraft(year) {
+  const picks = []
+
+  if (typeof ligaDoSleeperPorAno2026_ !== 'function') {
+    Logger.log('[ERRO] Precisa do rotina-semanal-2026.gs no mesmo projeto (ele acha a liga do Sleeper de cada ano).')
+    return picks
+  }
+  const leagueId = ligaDoSleeperPorAno2026_(year)
+  if (!leagueId) {
+    Logger.log(`[ERRO] Não achei a liga de ${year} no Sleeper. Ela já foi renovada?`)
+    return picks
+  }
+
+  const drafts = fetchSleeperEndpoint(`/league/${leagueId}/drafts`)
+  if (!drafts || drafts.length === 0) {
+    Logger.log('[ERRO] Não foi possível buscar os drafts do Sleeper.')
+    return picks
+  }
+
+  const draft = drafts.find(d => String(d.season) === String(year)) || drafts[0]
+  if (!draft) {
+    Logger.log('[ERRO] Draft não encontrado.')
+    return picks
+  }
+
+  Logger.log(`Liga: ${leagueId} | Draft ID: ${draft.draft_id} | Season: ${draft.season} | Status: ${draft.status}`)
+  if (draft.status !== 'complete') {
+    Logger.log(`[AVISO] O draft de ${year} ainda não terminou no Sleeper (status: ${draft.status}). Rode de novo quando ele acabar.`)
+    return picks
+  }
+
+  const draftPicks = fetchSleeperEndpoint(`/draft/${draft.draft_id}/picks`)
+  if (!draftPicks || draftPicks.length === 0) {
+    Logger.log('[ERRO] Nenhuma pick encontrada.')
+    return picks
+  }
+
+  const playerDict = getDraftPlayerDict()
+  // Mesmos números de roster da importação semanal (SLEEPER_TEAM_MAP_2026)
+  const teamMap = typeof SLEEPER_TEAM_MAP_2026 !== 'undefined' ? SLEEPER_TEAM_MAP_2026 : {}
+
+  draftPicks.forEach(pick => {
+    const rosterId = pick.roster_id || pick.draft_slot
+    const teamName = teamMap[rosterId] || `Team_${rosterId}`
+    const playerInfo = playerDict[pick.player_id] || { name: `ID:${pick.player_id}`, pos: '' }
+    let pos = (playerInfo.pos || '').toUpperCase()
+    if (pos === 'DST') pos = 'DEF'
+
+    picks.push({
+      season: year,
+      round: pick.round,
+      pick: pick.pick_no,
+      team: teamName,
+      player: playerInfo.name,
+      position: pos
+    })
+  })
+
+  picks.sort((a, b) => a.pick - b.pick)
+  Logger.log(`${picks.length} picks encontradas no Sleeper.`)
+  return picks
+}
+
+function getDraftPlayerDict() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  const cacheSheet = ss.getSheetByName('_PLAYER_CACHE')
+  if (!cacheSheet || cacheSheet.getLastRow() < 2) return {}
+  const data = cacheSheet.getDataRange().getValues()
+  const dict = {}
+  for (let i = 1; i < data.length; i++) {
+    dict[String(data[i][0])] = { name: data[i][1], pos: data[i][5] } // pos agora vem da coluna F
+  }
+  return dict
+}
+
+// =============================================================================
+// UTILITÁRIOS
+// =============================================================================
+
+function clearDraftYear() {
+  const year = draftYear_()
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  const draftSheet = ss.getSheetByName('DRAFT_BOARD')
+  if (!draftSheet || draftSheet.getLastRow() <= 1) return
+  const data = draftSheet.getRange(2, 1, draftSheet.getLastRow() - 1, 1).getValues()
+  for (let i = data.length - 1; i >= 0; i--) {
+    if (parseInt(data[i][0]) === year) draftSheet.deleteRow(i + 2)
+  }
+  Logger.log(`Picks de ${year} removidas.`)
+}

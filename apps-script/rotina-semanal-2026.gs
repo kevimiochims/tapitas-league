@@ -40,16 +40,116 @@ function executaEtapa_(nome, fn) {
 }
 
 // =============================================================================
-// TAPITAS LEAGUE — AUTOMATIZAÇÃO SEMANAL (TEMPORADA 2026)
+// TAPITAS LEAGUE — AUTOMATIZAÇÃO SEMANAL (vale para 2026 e os anos seguintes)
 // Importa a ÚLTIMA SEMANA ENCERRADA da NFL e adiciona as linhas no fim
+// -----------------------------------------------------------------------------
+// TEMPORADA E LIGA SÃO AUTOMÁTICAS: quando você renova a liga no Sleeper, a liga
+// nova é encontrada sozinha (ver LIGA DO SLEEPER, logo abaixo) e passa a valer
+// assim que o draft dela começa. Até lá, continua valendo a temporada anterior.
+// CONFIG_2026.YEAR e CONFIG_2026.SLEEPER_LEAGUE_ID dão sempre a temporada e a
+// liga atuais (o "2026" nos nomes ficou só por compatibilidade).
 // =============================================================================
 
 const CONFIG_2026 = {
-  YEAR: 2026,
-  SLEEPER_LEAGUE_ID: '1361545167261138944',
+  get YEAR() { return this._year || ligaAtualSleeper2026_().season; },
+  set YEAR(v) { this._year = Number(v) || null; },
+  get SLEEPER_LEAGUE_ID() { return this._leagueId || ligaAtualSleeper2026_().id; },
+  set SLEEPER_LEAGUE_ID(v) { this._leagueId = v ? String(v) : null; },
   LAST_REG_SEASON_WEEK: 14,
   TOTAL_WEEKS: 17
 };
+
+// =============================================================================
+// LIGA DO SLEEPER (automático)
+// -----------------------------------------------------------------------------
+// O Sleeper cria uma liga nova a cada temporada (renovação), ligada à anterior
+// por previous_league_id. A partir da última liga conhecida, procuramos nas
+// ligas dos donos a da temporada seguinte. Ela só passa a valer quando o draft
+// começa (antes disso a liga nova está vazia). Conferido no máximo a cada 6 h
+// e guardado em Propriedades do script (SLEEPER_LIGA_ATUAL). Quando muda, você
+// recebe um e-mail.
+// Para forçar uma liga: crie a propriedade SLEEPER_LEAGUE_ID_FIXO com o id.
+// =============================================================================
+const LIGA_BASE_SLEEPER_2026 = { id: '1361545167261138944', season: 2026 };
+const PROP_LIGA_SLEEPER_2026 = 'SLEEPER_LIGA_ATUAL';
+let LIGA_ATUAL_MEMO_2026_ = null;
+
+function ligaAtualSleeper2026_() {
+  if (LIGA_ATUAL_MEMO_2026_) return LIGA_ATUAL_MEMO_2026_;
+  const props = PropertiesService.getScriptProperties();
+  const fixo = String(props.getProperty('SLEEPER_LEAGUE_ID_FIXO') || '').trim();
+  if (fixo) {
+    const l = fetchSleeper2026(`/league/${fixo}`);
+    LIGA_ATUAL_MEMO_2026_ = { id: fixo, season: Number(l && l.season) || LIGA_BASE_SLEEPER_2026.season };
+    return LIGA_ATUAL_MEMO_2026_;
+  }
+  let salvo = null;
+  try { salvo = JSON.parse(props.getProperty(PROP_LIGA_SLEEPER_2026) || 'null'); } catch (e) {}
+  const conhecida = salvo && salvo.id && Number(salvo.season) >= LIGA_BASE_SLEEPER_2026.season ? { id: String(salvo.id), season: Number(salvo.season) } : LIGA_BASE_SLEEPER_2026;
+  if (salvo && salvo.id && Date.now() - Number(salvo.em || 0) < 6 * 3600 * 1000) {
+    LIGA_ATUAL_MEMO_2026_ = conhecida;
+    return conhecida;
+  }
+  let atual = conhecida;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const prox = proximaLigaSleeper2026_(atual);
+      if (!prox || prox.status === 'pre_draft') break;
+      atual = { id: prox.id, season: prox.season };
+    }
+  } catch (e) {
+    Logger.log(`[LIGA] Não consegui procurar a liga nova no Sleeper (${e}). Sigo com ${conhecida.season}.`);
+  }
+  props.setProperty(PROP_LIGA_SLEEPER_2026, JSON.stringify({ id: atual.id, season: atual.season, em: Date.now() }));
+  if (atual.id !== conhecida.id) {
+    Logger.log(`[LIGA] Liga nova do Sleeper: temporada ${atual.season} (id ${atual.id}).`);
+    try {
+      MailApp.sendEmail(Session.getEffectiveUser().getEmail(), `Tapitas: temporada ${atual.season} detectada no Sleeper`,
+        `A liga renovada de ${atual.season} foi encontrada no Sleeper (id ${atual.id}) e já vale para a importação, o placar e o draft. Nada para editar.`);
+    } catch (e) {}
+  }
+  LIGA_ATUAL_MEMO_2026_ = atual;
+  return atual;
+}
+
+// Liga da temporada seguinte a `liga` ({ id, season }), ou null
+function proximaLigaSleeper2026_(liga) {
+  const users = fetchSleeper2026(`/league/${liga.id}/users`) || [];
+  const ordem = users.filter(u => u.is_owner).concat(users.filter(u => !u.is_owner)).slice(0, 4);
+  for (let i = 0; i < ordem.length; i++) {
+    const ligas = fetchSleeper2026(`/user/${ordem[i].user_id}/leagues/nfl/${liga.season + 1}`) || [];
+    const l = ligas.find(x => String(x.previous_league_id) === String(liga.id));
+    if (l) return { id: String(l.league_id), season: Number(l.season), status: l.status };
+  }
+  return null;
+}
+
+// Liga do Sleeper de uma temporada qualquer (2025 em diante), ou null. Anda
+// para trás (previous_league_id) ou para a frente (renovação, mesmo antes do
+// draft) a partir da liga atual.
+function ligaDoSleeperPorAno2026_(ano) {
+  ano = Number(ano);
+  let liga = ligaAtualSleeper2026_();
+  for (let i = 0; i < 10 && liga && liga.season > ano; i++) {
+    const l = fetchSleeper2026(`/league/${liga.id}`);
+    const prev = l && l.previous_league_id;
+    if (!prev || prev === '0') return null;
+    const p = fetchSleeper2026(`/league/${prev}`);
+    liga = p ? { id: String(prev), season: Number(p.season) } : null;
+  }
+  for (let i = 0; i < 3 && liga && liga.season < ano; i++) liga = proximaLigaSleeper2026_(liga);
+  return liga && liga.season === ano ? liga.id : null;
+}
+
+// Para conferir (Executar): mostra no log a temporada e a liga que estão valendo
+function mostraLigaAtual() {
+  PropertiesService.getScriptProperties().deleteProperty(PROP_LIGA_SLEEPER_2026);
+  LIGA_ATUAL_MEMO_2026_ = null;
+  const l = ligaAtualSleeper2026_();
+  const prox = proximaLigaSleeper2026_(l);
+  Logger.log(`[LIGA] Valendo: temporada ${l.season}, liga ${l.id}.` +
+    (prox ? ` Já existe a liga de ${prox.season} (${prox.id}, status ${prox.status}): ela passa a valer quando o draft começar.` : ` Ainda não existe liga de ${l.season + 1} no Sleeper.`));
+}
 
 const SLEEPER_TEAM_MAP_2026 = {
   1: 'Peytao da Massa',
@@ -105,11 +205,14 @@ function semanaTemPontos2026_(finalMatchups) {
 function executaAutomacaoSemanal2026() {
   Logger.log(`[IMPORTAÇÃO] Verificando se há semana encerrada para importar (${CONFIG_2026.YEAR})...`);
 
+  // Antes da semana 1 (quarta depois do Labor Day) não há semana para importar
   const hoje = new Date();
-  const dataInicioTemporada = new Date(2026, 8, 9);
+  const ano = CONFIG_2026.YEAR;
+  const primeiroSetembro = new Date(ano, 8, 1);
+  const dataInicioTemporada = new Date(ano, 8, 1 + ((8 - primeiroSetembro.getDay()) % 7) + 2);
 
   if (hoje < dataInicioTemporada) {
-    Logger.log(`[TRAVA CALENDÁRIO] Hoje é ${hoje.toLocaleDateString('pt-BR')}. A automação está suspensa até 09/09/2026 (Offseason/Pré-temporada).`);
+    Logger.log(`[TRAVA CALENDÁRIO] Hoje é ${hoje.toLocaleDateString('pt-BR')}. A automação está suspensa até ${dataInicioTemporada.toLocaleDateString('pt-BR')} (Offseason/Pré-temporada).`);
     return false;
   }
 
