@@ -54,6 +54,7 @@ Abas usadas pelo site: `CALENDAR`, `DRAFT_BOARD`, `DRAFT_NOTES`, `GAME_FACTS_ALL
 | `noticias-site.gs` | Avisa o site (`/api/news/refresh`) quando sai notícia nova. |
 | `lore-whatsapp.gs` | Sugere itens de LORE a partir da conversa exportada do grupo (com filtros de privacidade). |
 | `placar-sleeper.gs` | Rede de segurança: depois que o Sleeper fecha a semana, confere o placar da planilha com ele (correção de pontos, AutoSub anotado errado) e reimporta se mudou (cópia na aba `_BACKUP_PLACAR`), mantendo os textos onde nada mudou. Ferramentas: `auditaPlacaresSleeper()` (confere as semanas de 2025 e 2026, as temporadas jogadas no Sleeper; 2024 e antes foram no NFL.com/ESPN; resultado na aba `_AUDITORIA_PLACAR`), `corrigeSemanaAntiga(ano, semana)`, `corrigePlacarDaSemana()`, `diagnosticoAutoSub()`. |
+| `PowerRanking.gs` | `calculatePowerRankingsV2()`: Wins, Losses, OVW, AVG_PF, Consistency, Power Ranking, PR Delta e Trend de todas as temporadas na `GAME_FACTS_ALL` (chamado pela rotina semanal). |
 | `updateHeadToHeadStats.gs` | Recalcula as colunas de sequência e maior vitória da aba `HEAD_TO_HEAD` (chamado pela rotina semanal). |
 | `DraftImport.gs` | Importa o draft para a aba `DRAFT_BOARD`: sozinho quando o draft termina no Sleeper, ou na mão com `importDraftBoard()` (refazer: `clearDraftYear()` e de novo). Ano e liga automáticos. Anos do NFL.com (até 2024): pôr o ano em `YEAR_TO_RUN` e o cookie na propriedade `NFL_COOKIE`. |
 | `nomes-completos.gs`, `charge-teste.gs` | Utilitários de uso único ou testes. |
