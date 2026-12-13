@@ -5,6 +5,7 @@ import { getNflState, getSleeperPlayers } from './sleeper'
 import { getScoreboard } from './espn'
 import { isWeekFinal } from './nflCalendar'
 import { getLivePoints, getProjectedPoints } from './liveStats'
+import { CONSOLATION_FORMAT_SINCE, consolationGames, consolationSeeds, pointsByRoster, seedsFromSheet } from './consolation'
 
 // Calendário e placares da Tapitas League por semana.
 // - Semanas já registradas na planilha (GAME_FACTS_ALL): placar final da planilha.
@@ -77,9 +78,11 @@ export function getSleeperWeek(week) {
     ])
     const teamByRoster = new Map(rosters.filter(r => r.rosterId != null).map(r => [String(r.rosterId), r.team]))
     const groups = new Map()
+    // Todos os times da semana, com ou sem jogo no Sleeper (a consolação usa
+    // times que o Sleeper deixa sem jogo)
+    const byRoster = new Map()
     ;(Array.isArray(entries) ? entries : []).forEach(e => {
-      if (e?.matchup_id == null) return
-      if (!groups.has(e.matchup_id)) groups.set(e.matchup_id, [])
+      if (e?.roster_id == null) return
       const starters = (e.starters || []).map(String)
       const players = (e.players || []).map(String)
       // Pontos de cada jogador: estatística ao vivo quando existir
@@ -89,7 +92,7 @@ export function getSleeperWeek(week) {
       const liveScore = Math.round(startersPoints.reduce((sum, p) => sum + (Number(p) || 0), 0) * 100) / 100
       const projections = {}
       players.forEach(id => { if (proj.has(id)) projections[id] = proj.get(id) })
-      groups.get(e.matchup_id).push({
+      const side = {
         team: teamByRoster.get(String(e.roster_id)) || `Team ${e.roster_id}`,
         rosterId: e.roster_id,
         // Ajuste manual do comissário (custom_points) continua valendo
@@ -100,11 +103,55 @@ export function getSleeperWeek(week) {
         startersPoints,
         playersPoints,
         projections,
-      })
+      }
+      byRoster.set(String(e.roster_id), side)
+      if (e.matchup_id == null) return
+      if (!groups.has(e.matchup_id)) groups.set(e.matchup_id, [])
+      groups.get(e.matchup_id).push(side)
     })
-    return Array.from(groups.entries())
+    let games = Array.from(groups.entries())
       .filter(([, teams]) => teams.length === 2)
       .map(([matchupId, teams]) => ({ matchupId, week: String(week), gameType: null, teams }))
+    // Consolação do formato novo: os jogos do Sleeper com esses 4 times saem e
+    // entram os da regra (app/lib/consolation.js)
+    const plan = await getConsolationPlan(info, week, teamByRoster).catch(err => { console.error('[consolation]', err.message); return null })
+    if (plan) {
+      const inConsolation = new Set(plan.seeds)
+      games = games.filter(g => !g.teams.some(t => inConsolation.has(String(t.rosterId))))
+      plan.games.forEach((g, k) => {
+        const teams = g.teams.map(id => byRoster.get(id))
+        if (teams.every(Boolean)) games.push({ matchupId: `C${k + 1}`, week: String(week), gameType: g.gameType, teams })
+      })
+    }
+    return games
+  })
+}
+
+// Jogos da consolação (semanas 15 a 17) da temporada atual, ou null.
+// Seeds: aba CONSOLACAO (se preenchida) ou a campanha no Sleeper.
+async function getConsolationPlan(info, week, teamByRoster) {
+  const season = Number(info?.season)
+  const start = Number(info?.playoffWeekStart)
+  if (!season || season < CONSOLATION_FORMAT_SINCE || !start) return null
+  const round = week - start
+  if (round < 0 || round > 2) return null
+  const seeds = await getConsolationSeeds(season, teamByRoster)
+  if (!seeds) return null
+  const earlier = await Promise.all(Array.from({ length: round }, (_, k) =>
+    cached(`sleeper:matchups-raw:${start + k}`, 600, () => fetchJson(`${BASE}/matchups/${start + k}`))))
+  const games = consolationGames(seeds, round, earlier.map(pointsByRoster))
+  return games ? { seeds, games } : null
+}
+
+function getConsolationSeeds(season, teamByRoster) {
+  return cached(`league:consolation-seeds:${season}`, 900, async () => {
+    // Aba que talvez não exista: falha vira "sem aba" (e fica guardada)
+    const rows = await getSheetRows('CONSOLACAO').catch(() => [])
+    const rosterByTeam = new Map(Array.from(teamByRoster).map(([id, team]) => [team, id]))
+    const fromSheet = seedsFromSheet(rows, season, rosterByTeam)
+    if (fromSheet) return fromSheet
+    const [rosters, bracket] = await Promise.all([fetchJson(`${BASE}/rosters`), fetchJson(`${BASE}/winners_bracket`)])
+    return consolationSeeds(rosters, bracket)
   })
 }
 

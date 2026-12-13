@@ -185,29 +185,14 @@ function executaAutomacaoSemanal2026() {
         }
       });
 
+      // Jogo que não vale (ex.: o que o Sleeper inventa na consolação) não
+      // é gravado nem mexe nas sequências
+      const rotulo = rotuloDoJogo2026_(currentWeek, match);
+      if (!rotulo) return;
+      const gameStage = rotulo.gameStage;
+      const gameType = rotulo.gameType;
+
       updateLiveRecords2026(match.teamA, match.teamB, seasonRecords, currentWeek);
-
-      let gameStage = currentWeek <= CONFIG_2026.LAST_REG_SEASON_WEEK ? 'Reg Season' : 'Playoffs';
-      let gameType = currentWeek <= CONFIG_2026.LAST_REG_SEASON_WEEK ? 'Reg Season' : 'Playoffs Matchup';
-
-      if (currentWeek > CONFIG_2026.LAST_REG_SEASON_WEEK) {
-        const mid = match.matchupId;
-        if (currentWeek === 15) {
-          if (mid === 1 || mid === 2) gameType = "Wild Card";
-          else if (mid === 4 || mid === 5) { gameStage = "Consolation"; gameType = "Consolation Bracket"; }
-          else return;
-        } else if (currentWeek === 16) {
-          if (mid === 1 || mid === 2) gameType = "Conf Finals";
-          else if (mid === 3) gameType = "5th Place";
-          else if (mid === 4) { gameStage = "Consolation"; gameType = "7th Place"; }
-          else if (mid === 5) { gameStage = "Consolation"; gameType = "Unicórnio"; }
-          else return;
-        } else if (currentWeek === 17) {
-          if (mid === 1) gameType = "Tapitas Bowl";
-          else if (mid === 2) gameType = "3rd Place";
-          else return;
-        }
-      }
 
       const weekLabel = `'${currentWeek}`;
       rowsToWrite.push(buildHorizontalRow2026(CONFIG_2026.YEAR, weekLabel, match.teamA, match.teamB, gameStage, gameType, seasonRecords));
@@ -293,7 +278,13 @@ function semanaProntaParaImportar2026_(week, playerDict) {
     return { pronta: true, trocas: {}, motivo: 'o Sleeper já fechou a semana (AutoSubs aplicados)' };
   }
 
-  const matchups = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${week}`) || [];
+  const plano = week > CONFIG_2026.LAST_REG_SEASON_WEEK ? planoConsolacao2026_(week) : null;
+  if (plano && plano.erro) return { pronta: false, trocas: {}, motivo: `não consegui montar os jogos da consolação (${plano.erro})` };
+  // Só contam os times que têm jogo gravado nesta semana: nos playoffs, quem
+  // está de folga ou já terminou a temporada não segura a importação
+  const todos = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${week}`) || [];
+  const contam = rostersComJogo2026_(todos, plano, week);
+  const matchups = todos.filter(m => contam.has(String(m.roster_id)));
   const stats = fetchSleeper2026(`/stats/nfl/regular/${CONFIG_2026.YEAR}/${week}`);
   if (!stats) return limiteOuEspera2026_({ pronta: false, trocas: {}, motivo: 'não consegui ler as estatísticas da semana no Sleeper' });
   // Defesa (id = sigla do time) sempre conta como "jogou"
@@ -739,15 +730,13 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId, trocas) {
   const data = fetchSleeper2026(`/league/${leagueId || CONFIG_2026.SLEEPER_LEAGUE_ID}/matchups/${week}`);
   if (!data || data.length === 0) return matchupsInWeek;
 
-  const grouped = {};
-  data.forEach(entry => {
-    const mid = entry.matchup_id;
-    if (!mid) return;
-    if (!grouped[mid]) grouped[mid] = [];
-    grouped[mid].push(entry);
-  });
+  // Jogos da semana: pares pelo matchup_id do Sleeper; nas semanas 15 a 17,
+  // os jogos da consolação saem da regra da liga (ver CONSOLAÇÃO, abaixo)
+  const plano = week > CONFIG_2026.LAST_REG_SEASON_WEEK ? planoConsolacao2026_(week, leagueId) : null;
+  if (plano && plano.erro) throw new Error(`consolação da semana ${week}: ${plano.erro}`);
+  const jogos = jogosDaSemana2026_(data, plano);
 
-  Object.values(grouped).forEach(game => {
+  jogos.forEach(({ game, gameType }) => {
     if (game.length !== 2) return;
 
     const buildTeam = (original) => {
@@ -802,10 +791,224 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId, trocas) {
     const tA = buildTeam(game[0]);
     const tB = buildTeam(game[1]);
     const matchKey = [tA.teamName, tB.teamName].sort().join("_vs_");
-    matchupsInWeek[matchKey] = { teamA: tA, teamB: tB, matchupId: game[0].matchup_id };
+    matchupsInWeek[matchKey] = gameType
+      ? { teamA: tA, teamB: tB, matchupId: null, gameStage: 'Consolation', gameType }
+      : { teamA: tA, teamB: tB, matchupId: game[0].matchup_id };
   });
 
   return matchupsInWeek;
+}
+
+// Agrupa as entradas do Sleeper em jogos. Sem plano: pelo matchup_id. Com o
+// plano da consolação: os jogos do Sleeper com algum dos 4 times da consolação
+// saem e entram os da regra (o Sleeper pontua todo mundo, mesmo sem jogo).
+function jogosDaSemana2026_(data, plano) {
+  const naConsolacao = new Set(plano ? plano.seeds : []);
+  const porMid = {};
+  data.forEach(entry => {
+    const mid = entry.matchup_id;
+    if (!mid) return;
+    if (!porMid[mid]) porMid[mid] = [];
+    porMid[mid].push(entry);
+  });
+  const jogos = Object.values(porMid)
+    .filter(game => !game.some(e => naConsolacao.has(String(e.roster_id))))
+    .map(game => ({ game, gameType: null }));
+  if (plano) {
+    const porRoster = {};
+    data.forEach(e => { porRoster[String(e.roster_id)] = e; });
+    plano.jogos.forEach(j => {
+      const game = j.teams.map(id => porRoster[id]).filter(Boolean);
+      jogos.push({ game, gameType: j.gameType });
+    });
+  }
+  return jogos;
+}
+
+// Times que têm jogo gravado na semana (para a espera do AutoSub)
+function rostersComJogo2026_(data, plano, week) {
+  if (week <= CONFIG_2026.LAST_REG_SEASON_WEEK) return new Set(data.map(e => String(e.roster_id)));
+  const ids = new Set();
+  jogosDaSemana2026_(data, plano).forEach(({ game, gameType }) => {
+    if (game.length !== 2) return;
+    if (!gameType && !rotuloDoJogo2026_(week, { matchupId: game[0].matchup_id })) return;
+    game.forEach(e => ids.add(String(e.roster_id)));
+  });
+  return ids;
+}
+
+// GameStage e GameType de cada jogo (colunas I e J da GAME_FACTS_ALL). null =
+// jogo do Sleeper que não vale (não é gravado).
+function rotuloDoJogo2026_(week, match) {
+  if (week <= CONFIG_2026.LAST_REG_SEASON_WEEK) return { gameStage: 'Reg Season', gameType: 'Reg Season' };
+  if (match.gameType) return { gameStage: match.gameStage || 'Consolation', gameType: match.gameType };
+  const mid = Number(match.matchupId);
+  const rodada = week - CONFIG_2026.LAST_REG_SEASON_WEEK;
+  const playoffs = {
+    1: { 1: 'Wild Card', 2: 'Wild Card' },
+    2: { 1: 'Conf Finals', 2: 'Conf Finals', 3: '5th Place' },
+    3: { 1: 'Tapitas Bowl', 2: '3rd Place' },
+  }[rodada] || {};
+  return playoffs[mid] ? { gameStage: 'Playoffs', gameType: playoffs[mid] } : null;
+}
+
+// =============================================================================
+// CONSOLAÇÃO (formato novo, desde 2026)
+// -----------------------------------------------------------------------------
+// O Sleeper só deixa duas semanas de consolação; a liga usa três. Os jogos são
+// montados aqui a partir dos 4 times fora dos playoffs (seeds 7 a 10):
+//   semana 15: 7º x 8º  → vencedor termina em 7º              ("7th Place")
+//              9º x 10º → perdedor vai pro Unicórnio Bowl     ("Consolation Bracket")
+//   semana 16: perdedor do 7x8 x vencedor do 9x10 → vencedor termina em 8º ("8th Place")
+//   semana 17: perdedor do 9x10 x perdedor do jogo do 8º → perdedor é o
+//              Unicórnio (10º), vencedor o 9º                 ("Unicórnio")
+// Empate: avança o time de seed melhor. O que o Sleeper mostrar na consolação
+// é ignorado (inclusive o jogo extra da semana 16).
+//
+// Seeds: aba CONSOLACAO (Season | Seed | Time). Se não houver linhas da
+// temporada, saem da campanha da temporada regular no Sleeper (vitórias,
+// depois pontos feitos, entre os times fora do bracket principal) e são
+// gravadas na aba quando a temporada regular fecha. Para corrigir, edite a aba
+// (Time = nome da franquia ou sigla: MON, PEY, O&R...).
+//
+// A mesma regra está no site (app/lib/consolation.js). Teste com os dados de
+// 2025: node scripts/test-consolation.mjs
+// =============================================================================
+const CONSOLACAO_NOVA_DESDE_2026 = 2026;
+const ABA_CONSOLACAO_2026 = 'CONSOLACAO';
+const PLANOS_CONSOLACAO_2026_ = {};   // memória da execução (evita buscar duas vezes)
+
+// null fora das semanas 15 a 17 ou em temporada do formato antigo;
+// { erro } se não deu para montar; senão { ano, seeds, jogos }
+function planoConsolacao2026_(week, leagueId) {
+  const id = String(leagueId || CONFIG_2026.SLEEPER_LEAGUE_ID);
+  const chave = `${id}|${week}`;
+  if (!(chave in PLANOS_CONSOLACAO_2026_)) PLANOS_CONSOLACAO_2026_[chave] = montaPlanoConsolacao2026_(Number(week), id);
+  return PLANOS_CONSOLACAO_2026_[chave];
+}
+
+function montaPlanoConsolacao2026_(week, leagueId) {
+  const liga = fetchSleeper2026(`/league/${leagueId}`);
+  if (!liga || !liga.settings) return { erro: 'não consegui ler a liga no Sleeper' };
+  const ano = Number(liga.season);
+  if (!ano || ano < CONSOLACAO_NOVA_DESDE_2026) return null;
+  const inicio = Number(liga.settings.playoff_week_start) || CONFIG_2026.LAST_REG_SEASON_WEEK + 1;
+  const rodada = week - inicio;
+  if (rodada < 0 || rodada > 2) return null;
+
+  const s = sementesConsolacao2026_(ano, leagueId, liga);
+  if (s.erro) return avisaErroConsolacao2026_(ano, week, s.erro);
+  const pontos = [];
+  for (let k = 0; k < rodada; k++) {
+    const entradas = fetchSleeper2026(`/league/${leagueId}/matchups/${inicio + k}`);
+    if (!entradas) return avisaErroConsolacao2026_(ano, week, `não consegui ler os confrontos da semana ${inicio + k} no Sleeper`);
+    pontos.push(pontosPorRoster2026_(entradas));
+  }
+  const jogos = jogosConsolacao2026_(s.seeds, rodada, pontos);
+  if (!jogos) return avisaErroConsolacao2026_(ano, week, 'faltou o resultado de algum jogo anterior da consolação');
+  Logger.log(`[CONSOLAÇÃO] ${ano} semana ${week} (seeds 7–10: ${s.seeds.map(nomeDoRoster2026_).join(', ')}; ${s.origem}): ` +
+    jogos.map(j => `${j.gameType}: ${j.teams.map(nomeDoRoster2026_).join(' x ')}`).join('; '));
+  return { ano, seeds: s.seeds, jogos };
+}
+
+const nomeDoRoster2026_ = id => SLEEPER_TEAM_MAP_2026[id] || `Team_${id}`;
+
+function avisaErroConsolacao2026_(ano, week, erro) {
+  Logger.log(`[CONSOLAÇÃO] ✖ ${ano} semana ${week}: ${erro}`);
+  const props = PropertiesService.getScriptProperties();
+  const chave = `CONSOLACAO_ERRO_${ano}_${week}`;
+  if (!props.getProperty(chave)) {
+    props.setProperty(chave, '1');
+    avisaImportacao2026_(`Tapitas: consolação da semana ${week} travada`,
+      `Não consegui montar os jogos da consolação da semana ${week} de ${ano}: ${erro}.\n\nA semana NÃO é importada enquanto isso não for resolvido (a automação tenta de novo sozinha). Confira a aba ${ABA_CONSOLACAO_2026} (Season | Seed | Time, seeds 7 a 10).`);
+  }
+  return { erro };
+}
+
+// { seeds: [7º, 8º, 9º, 10º] (roster_id em texto), origem } ou { erro }
+function sementesConsolacao2026_(ano, leagueId, liga) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(ABA_CONSOLACAO_2026);
+  if (!sh) {
+    sh = ss.insertSheet(ABA_CONSOLACAO_2026);
+    sh.getRange(1, 1, 1, 3).setValues([['Season', 'Seed', 'Time']]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  const linhas = sh.getLastRow() < 2 ? [] : sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues()
+    .filter(r => parseInt(r[0]) === ano && String(r[2]).trim());
+  if (linhas.length) {
+    const seeds = [];
+    const ruins = [];
+    linhas.forEach(r => {
+      const seed = parseInt(String(r[1]).replace(/[^0-9]/g, ''));
+      const id = Object.keys(SLEEPER_TEAM_MAP_2026).find(k => mesmoTime2026_(r[2], SLEEPER_TEAM_MAP_2026[k]));
+      if (seed >= 7 && seed <= 10 && id) seeds[seed - 7] = String(id);
+      else ruins.push(`${r[1]} ${r[2]}`);
+    });
+    if (ruins.length || seeds.filter(Boolean).length !== 4 || new Set(seeds).size !== 4) {
+      return { erro: `a aba ${ABA_CONSOLACAO_2026} tem linhas de ${ano}, mas não exatamente os seeds 7, 8, 9 e 10 com times diferentes${ruins.length ? ` (não entendi: ${ruins.join('; ')})` : ''}` };
+    }
+    return { seeds, origem: `aba ${ABA_CONSOLACAO_2026}` };
+  }
+
+  const rosters = fetchSleeper2026(`/league/${leagueId}/rosters`);
+  const bracket = fetchSleeper2026(`/league/${leagueId}/winners_bracket`);
+  if (!rosters || !bracket) return { erro: 'não consegui ler os elencos ou o bracket no Sleeper' };
+  const seeds = sementesPelaCampanha2026_(rosters, bracket);
+  if (!seeds) return { erro: 'o Sleeper não tem exatamente 4 times fora do bracket principal' };
+  // Só grava quando a temporada regular já fechou (antes disso a campanha muda)
+  if (Number(liga.settings.last_scored_leg) >= CONFIG_2026.LAST_REG_SEASON_WEEK) {
+    const novas = seeds.map((id, k) => [ano, 7 + k, nomeDoRoster2026_(id)]);
+    sh.getRange(sh.getLastRow() + 1, 1, novas.length, 3).setValues(novas);
+    Logger.log(`[CONSOLAÇÃO] Seeds 7–10 de ${ano} gravados na aba ${ABA_CONSOLACAO_2026}: ${seeds.map(nomeDoRoster2026_).join(', ')}.`);
+  }
+  return { seeds, origem: 'campanha no Sleeper' };
+}
+
+// Fora do bracket principal, ordenados por vitórias (empate vale meia) e
+// pontos feitos, como o Sleeper faz
+function sementesPelaCampanha2026_(rosters, bracket) {
+  const noBracket = new Set();
+  bracket.forEach(m => {
+    if (m.t1 != null && !m.t1_from) noBracket.add(String(m.t1));
+    if (m.t2 != null && !m.t2_from) noBracket.add(String(m.t2));
+  });
+  if (!noBracket.size) return null;
+  const n = v => Number(v) || 0;
+  const fora = rosters
+    .filter(r => r.roster_id != null && !noBracket.has(String(r.roster_id)))
+    .map(r => { const s = r.settings || {}; return { id: String(r.roster_id), v: n(s.wins) + n(s.ties) / 2, pf: n(s.fpts) + n(s.fpts_decimal) / 100 }; })
+    .sort((a, b) => b.v - a.v || b.pf - a.pf || Number(a.id) - Number(b.id))
+    .map(r => r.id);
+  return fora.length === 4 ? fora : null;
+}
+
+function pontosPorRoster2026_(entradas) {
+  const p = {};
+  entradas.forEach(e => { p[String(e.roster_id)] = e.custom_points != null ? Number(e.custom_points) : Number(e.points || 0); });
+  return p;
+}
+
+// Jogos da rodada (0, 1, 2 = semanas 15, 16, 17), time de seed melhor primeiro.
+// pontos: [pontos da rodada 0, pontos da rodada 1] ({ roster_id: pontos })
+function jogosConsolacao2026_(seeds, rodada, pontos) {
+  const rank = id => seeds.indexOf(String(id));
+  const ordena = (a, b) => (rank(a) <= rank(b) ? [a, b] : [b, a]);
+  const decide = (par, p) => {
+    const a = par[0], b = par[1];
+    if (!p || !(a in p) || !(b in p)) return null;
+    const aVence = p[a] > p[b] || (p[a] === p[b] && rank(a) < rank(b));
+    return aVence ? { w: a, l: b } : { w: b, l: a };
+  };
+  const g7 = [seeds[0], seeds[1]], g9 = [seeds[2], seeds[3]];
+  if (rodada === 0) return [{ teams: g7, gameType: '7th Place' }, { teams: g9, gameType: 'Consolation Bracket' }];
+  const r7 = decide(g7, pontos[0]), r9 = decide(g9, pontos[0]);
+  if (!r7 || !r9) return null;
+  const g8 = ordena(r7.l, r9.w);
+  if (rodada === 1) return [{ teams: g8, gameType: '8th Place' }];
+  const r8 = decide(g8, pontos[1]);
+  if (!r8) return null;
+  return [{ teams: ordena(r9.l, r8.l), gameType: 'Unicórnio' }];
 }
 
 // Coloca o reserva na vaga do titular e acerta o total do time com os pontos
