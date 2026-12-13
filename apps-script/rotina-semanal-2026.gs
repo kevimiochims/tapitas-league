@@ -141,6 +141,45 @@ function ligaDoSleeperPorAno2026_(ano) {
   return liga && liga.season === ano ? liga.id : null;
 }
 
+// =============================================================================
+// TAREFAS DA TEMPORADA (sozinhas, a cada execução da automação de IA)
+// -----------------------------------------------------------------------------
+// A automação de IA (automacaoIADaSemana) roda todo dia às 9h e às 15h e
+// chama esta função antes de tudo. Ela:
+//   1. confere se a liga renovada do Sleeper já vale (draft começou);
+//   2. importa o draft da temporada sozinha quando ele TERMINA no Sleeper (uma
+//      vez; você recebe um e-mail). importDraftBoard() continua valendo na mão;
+//   3. atualiza a _PLAYER_CACHE com todos os jogadores novos do Sleeper uma vez
+//      por semana (de quarta a domingo, para não pesar na terça dos recaps).
+// Não precisa de gatilho novo.
+// =============================================================================
+function tarefasDaTemporada2026_() {
+  const liga = ligaAtualSleeper2026_();
+  const props = PropertiesService.getScriptProperties();
+
+  if (typeof importDraftBoard === 'function' && !draftJaImportado2026_(liga.season)) {
+    const drafts = fetchSleeper2026(`/league/${liga.id}/drafts`) || [];
+    const d = drafts.find(x => String(x.season) === String(liga.season));
+    if (d && d.status === 'complete') {
+      Logger.log(`[TEMPORADA] O draft de ${liga.season} terminou no Sleeper: importando para a DRAFT_BOARD.`);
+      importDraftBoard();
+      if (draftJaImportado2026_(liga.season)) {
+        avisaImportacao2026_(`Tapitas: draft de ${liga.season} importado`, `O draft de ${liga.season} terminou no Sleeper e foi gravado na aba DRAFT_BOARD sozinho. Os rookies entraram na _PLAYER_CACHE.`);
+      }
+    }
+  }
+
+  const ultima = Number(props.getProperty('PLAYER_CACHE_ATUALIZADA_EM') || 0);
+  const dia = Number(Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'u'));   // 1 = segunda ... 7 = domingo
+  if (Date.now() - ultima > 6 * 24 * 3600 * 1000 && dia >= 3) atualizaPlayerCache();
+}
+
+function draftJaImportado2026_(ano) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('DRAFT_BOARD');
+  if (!sh || sh.getLastRow() < 2) return false;
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 1).getValues().some(r => parseInt(r[0]) === Number(ano));
+}
+
 // Para conferir (Executar): mostra no log a temporada e a liga que estão valendo
 function mostraLigaAtual() {
   PropertiesService.getScriptProperties().deleteProperty(PROP_LIGA_SLEEPER_2026);
@@ -802,16 +841,19 @@ function deleteIncompleteWeekRows(sheet, year, week) {
 // =============================================================================
 // _PLAYER_CACHE AUTOMÁTICA
 // -----------------------------------------------------------------------------
-// A aba _PLAYER_CACHE (um jogador por linha: player_id, nomes, posição, time...)
-// é usada pela importação, pelo draft e por várias páginas do site (nomes,
-// fotos, homônimos). Ela se atualiza sozinha quando aparece um jogador que
-// ainda não está nela (importação da semana e do draft). Para atualizar na mão:
-// atualizaPlayerCache().
-// - Jogador novo: linha nova com todas as colunas que a aba tiver.
-// - Jogador que já está na aba: só time, status, lesão, experiência, idade e
-//   ranking são atualizados. Nomes NÃO mudam (a GAME_FACTS_ALL usa esses nomes).
-// - Jogadores antigos que o Sleeper não tem mais continuam na aba.
-// As colunas e a ordem delas são as que já existem na aba (nada é apagado).
+// A aba _PLAYER_CACHE (um jogador por linha: player_id, full_name, position,
+// name) é usada pela importação, pelo draft e por várias páginas do site
+// (nomes, fotos, homônimos). Cada atualização inclui TODOS os jogadores do
+// Sleeper que ainda não estão nela (rookies draftados ou não, contratados).
+// Quando atualiza:
+//   - toda semana, sozinha (tarefasDaTemporada2026_, de quarta a domingo);
+//   - na hora, se a importação da semana ou do draft achar algum jogador dos
+//     elencos (titulares e reservas) que ainda não está na aba;
+//   - na mão: atualizaPlayerCache().
+// Quem já está na aba não muda (a GAME_FACTS_ALL usa esses nomes); jogadores
+// antigos que o Sleeper não tem mais continuam. As colunas são as que a aba
+// já tem. Se um dia ela tiver colunas como team/status/injury_status, essas
+// passam a ser atualizadas também.
 // =============================================================================
 const CACHE_COLUNAS_PADRAO_2026 = ['player_id', 'name', 'full_name', 'first_name', 'last_name', 'position', 'team', 'status', 'injury_status', 'years_exp', 'age', 'search_rank', 'search_full_name'];
 const CACHE_COLUNAS_QUE_MUDAM_2026 = ['team', 'status', 'injury_status', 'years_exp', 'age', 'search_rank'];

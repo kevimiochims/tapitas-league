@@ -124,12 +124,12 @@ function makeSheet(name, rows = []) {
   return sheet
 }
 
-function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false, extra = null, files = [], dropIds = [] } = {}) {
+function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false, extra = null, files = [], dropIds = [], dia = '2' } = {}) {
   const sheets = new Map()
   const players = load('players.json')
-  // Posição na coluna F, como na planilha (o DraftImport lê a coluna F)
-  sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'name', 'full_name', 'team', 'status', 'position'],
-    ...Object.entries(players).filter(([id]) => !dropIds.includes(id)).map(([id, p]) => [id, p.name, p.full_name, '', '', p.position])]))
+  // Mesmas colunas da aba de verdade
+  sheets.set('_PLAYER_CACHE', makeSheet('_PLAYER_CACHE', [['player_id', 'full_name', 'position', 'name'],
+    ...Object.entries(players).filter(([id]) => !dropIds.includes(id)).map(([id, p]) => [id, p.full_name, p.position, p.name])]))
   sheets.set('GAME_FACTS_ALL', makeSheet('GAME_FACTS_ALL', [['Season', 'Week', 'Team', 'Opponent', 'PF', 'PA', 'Result', 'Margin', 'GameStage', 'GameType']]))
   const ss = {
     getSheetByName: n => sheets.get(n) || null,
@@ -158,7 +158,7 @@ function runAppsScript({ leagueOverrides = {}, week15 = null, realConfig = false
     UrlFetchApp: { fetch: url => { const body = sleeper(url); return { getResponseCode: () => 200, getContentText: () => JSON.stringify(body) } } },
     LockService: { getScriptLock: () => ({ tryLock: () => true, releaseLock() {} }) },
     PropertiesService: { getScriptProperties: () => ({ getProperty: k => props.get(k) ?? null, setProperty: (k, v) => props.set(k, v), deleteProperty: k => props.delete(k) }) },
-    Utilities: { formatDate: (d, tz, f) => (f === 'u' ? '2' : f === 'H' ? '3' : d.toISOString()) },
+    Utilities: { formatDate: (d, tz, f) => (f === 'u' ? dia : f === 'H' ? '3' : d.toISOString()) },
     MailApp: { sendEmail: (to, subject, body) => mails.push({ subject, body }) },
     Session: { getEffectiveUser: () => ({ getEmail: () => 'teste' }) },
   })
@@ -367,7 +367,7 @@ check('importDraftBoard() grava as picks de 2026 com os times certos', () => {
   assert.equal(rows.length, 4)
   assert.deepEqual(rows.slice(1).map(r => [r[0], r[2], r[3]]), [[2026, 1, 'Peytao da Massa'], [2026, 2, 'Ocupa e Resiste'], [2026, 3, 'Patrolao Squad']])
   const players = load('players.json')
-  assert.deepEqual(rows.slice(1).map(r => r[4]), ids.map(id => players[id].name))
+  assert.deepEqual(rows.slice(1).map(r => r[4]), ids.map(id => players[id].full_name))
   assert.ok(rows.slice(1).every(r => r[5]), 'posição vazia')
 })
 draft.context.importDraftBoard()
@@ -405,24 +405,52 @@ check('importação acha jogador fora da aba, atualiza a _PLAYER_CACHE e grava o
   dropIds.forEach(id => {
     const r = cacheRow(id)
     assert.ok(r, `jogador ${id} não entrou na aba`)
-    assert.equal(r[2], allPlayers[id].full_name)
-    assert.equal(r[1], allPlayers[id].full_name.split(' ')[0][0] + '. ' + allPlayers[id].full_name.split(' ').slice(1).join(' '))
-    assert.equal(r[5], allPlayers[id].position)
+    assert.equal(r[1], allPlayers[id].full_name)
+    assert.equal(r[2], allPlayers[id].position)
+    assert.equal(r[3], allPlayers[id].full_name.split(' ')[0][0] + '. ' + allPlayers[id].full_name.split(' ').slice(1).join(' '))
   })
   const rows = gamesOf(cacheRun.sheets, 14)
   assert.equal(rows.length, 10)
   assert.ok(!rows.some(r => r.some(c => String(c).startsWith('ID:'))), 'ainda há ID: na GAME_FACTS_ALL')
 })
-check('jogador que já estava: nome não muda, time e status atualizam', () => {
-  const r = cacheRow(kept)
-  assert.equal(r[2], allPlayers[kept].full_name)
-  assert.equal(r[3], 'XXX')
-  assert.equal(r[4], 'Active')
-  assert.equal(cacheSheet[0].join('|'), 'player_id|name|full_name|team|status|position')
+check('entram TODOS os jogadores do Sleeper que faltavam (não só os da semana); quem já estava não muda', () => {
+  assert.equal(cacheSheet.length - 1, Object.keys(allPlayers).length)
+  assert.equal(cacheRow(kept)[1], allPlayers[kept].full_name)
+  assert.equal(cacheSheet[0].join('|'), 'player_id|full_name|position|name')
+  assert.ok(cacheSheet.every(r => r.length === 4), 'criou coluna nova')
 })
 const noRefresh = runAppsScript({ extra: p => (p === '/players/nfl' ? sleeperPlayers() : undefined) })
 noRefresh.context.__importa(14)
 check('sem jogador novo, a aba não é baixada de novo', () => assert.ok(!noRefresh.fetched.includes('/players/nfl')))
+
+console.log('\n9) Tarefas da temporada (rodam sozinhas na automação de IA)')
+const seasonApi = (draftStatus, cachePlayers) => p => {
+  if (p === '/players/nfl') return cachePlayers
+  return draftApi(draftStatus)(p)
+}
+const extraRookie = () => ({ ...sleeperPlayers(), 99999: { full_name: 'Rookie Nao Draftado', first_name: 'Rookie', last_name: 'Nao Draftado', position: 'WR' } })
+const auto = runAppsScript({ realConfig: true, files: ['DraftImport.gs'], dia: '4', extra: seasonApi('complete', extraRookie()) })
+auto.context.tarefasDaTemporada2026_()
+check('draft terminou: DRAFT_BOARD gravada sozinha e e-mail avisando', () => {
+  assert.equal(auto.sheets.get('DRAFT_BOARD').data.length, 4)
+  assert.ok(auto.mails.some(m => /draft de 2026 importado/.test(m.subject)))
+})
+check('quinta-feira, cache com mais de 6 dias: entra todo mundo, inclusive rookie não draftado', () => {
+  assert.ok(auto.sheets.get('_PLAYER_CACHE').data.some(r => r[0] === '99999' && r[1] === 'Rookie Nao Draftado' && r[3] === 'R. Nao Draftado'))
+  assert.ok(auto.props.get('PLAYER_CACHE_ATUALIZADA_EM'))
+})
+const fetchesAntes = auto.fetched.length
+auto.context.tarefasDaTemporada2026_()
+check('na execução seguinte não refaz nada (draft já gravado, cache em dia)', () => {
+  assert.equal(auto.sheets.get('DRAFT_BOARD').data.length, 4)
+  assert.ok(!auto.fetched.slice(fetchesAntes).some(p => p === '/players/nfl' || p.endsWith('/drafts')))
+})
+const tuesday = runAppsScript({ realConfig: true, files: ['DraftImport.gs'], dia: '2', extra: seasonApi('drafting', extraRookie()) })
+tuesday.context.tarefasDaTemporada2026_()
+check('draft em andamento e terça-feira: não grava draft nem baixa a cache', () => {
+  assert.equal(tuesday.sheets.get('DRAFT_BOARD'), undefined)
+  assert.ok(!tuesday.fetched.includes('/players/nfl'))
+})
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
 process.exit(failures ? 1 : 0)

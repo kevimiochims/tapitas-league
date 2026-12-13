@@ -712,6 +712,11 @@ function automacaoIADaSemana() {
     return
   }
   try {
+    // Liga nova do Sleeper, draft que terminou e _PLAYER_CACHE da semana
+    // (rotina-semanal-2026.gs, "TAREFAS DA TEMPORADA")
+    if (typeof tarefasDaTemporada2026_ === 'function') {
+      try { tarefasDaTemporada2026_() } catch (e) { Logger.log(`[TEMPORADA] ✖ ${e && e.message ? e.message : e}`) }
+    }
     if (!props.getProperty('AUTO_INICIO')) {
       props.setProperty('AUTO_INICIO', String(t0))
       props.setProperty('AUTO_TENTATIVA', '0')

@@ -1,10 +1,12 @@
 // =============================================================================
 // TAPITAS LEAGUE — IMPORTAÇÃO DO DRAFT BOARD (NFL.com Auction + Sleeper)
 // -----------------------------------------------------------------------------
-// Todo ano: depois que o draft do Sleeper TERMINAR, rode importDraftBoard().
-// Não precisa editar nada: a temporada e a liga são as atuais do Sleeper (ver
-// "LIGA DO SLEEPER" no rotina-semanal-2026.gs, que precisa estar no mesmo
-// projeto). Se precisar refazer: clearDraftYear() e depois importDraftBoard().
+// Todo ano o draft é importado SOZINHO quando termina no Sleeper (a automação
+// de IA confere às 9h e às 15h; ver "TAREFAS DA TEMPORADA" no
+// rotina-semanal-2026.gs, que precisa estar no mesmo projeto). Para importar na
+// hora, rode importDraftBoard(). Não precisa editar nada: a temporada e a liga
+// são as atuais do Sleeper. Se precisar refazer: clearDraftYear() e depois
+// importDraftBoard().
 //
 // Para importar um ano antigo, ponha o ano em YEAR_TO_RUN (ex.: 2024) e volte
 // para null depois. Anos do NFL.com (até 2024) precisam do cookie do NFL.com na
