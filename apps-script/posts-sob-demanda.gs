@@ -81,16 +81,29 @@ function mostraLink_(titulo, texto, link) {
   SpreadsheetApp.getUi().showModalDialog(html, titulo)
 }
 
+// Falha temporária do Google ao acessar a planilha: tenta de novo uma vez
+function comNovaTentativa_(fn) {
+  try {
+    return fn()
+  } catch (e) {
+    if (!/Planilhas|Spreadsheets|Service.*failed|falha ao acessar/i.test(String(e && e.message))) throw e
+    Logger.log(`[POST] Falha temporária do Google (${e.message}); tentando de novo em 5 s.`)
+    Utilities.sleep(5000)
+    SpreadsheetApp.flush()
+    return fn()
+  }
+}
+
 function menuGerarMeme() {
   const assunto = pergunta_('Gerar meme', 'Sobre o que é o meme? Conte a piada ou o que aconteceu.\n(Em branco: a IA escolhe a história mais engraçada da última rodada.)')
   if (assunto === null) return
   const imagem = pergunta_('Gerar meme', 'Link de uma imagem sua (Drive ou internet), se quiser usar no lugar da charge.\n(Em branco: a IA desenha a charge.)')
   if (imagem === null) return
   try {
-    const r = geraMemeLivre_(assunto, imagem)
+    const r = comNovaTentativa_(() => geraMemeLivre_(assunto, imagem))
     mostraLink_('Meme pronto', `"${r.titulo}"`, r.link)
   } catch (e) {
-    SpreadsheetApp.getUi().alert(`Não consegui gerar o meme agora: ${e.message}\n\nSe for falta de cota do Gemini ou da Cloudflare, tente mais tarde.`)
+    SpreadsheetApp.getUi().alert(`Não consegui gerar o meme agora: ${e.message}\n\nSe for falta de cota do Gemini ou da Cloudflare, ou uma falha do Google Planilhas, tente de novo em alguns minutos. O detalhe fica em Execuções, no Apps Script.`)
   }
 }
 
@@ -100,15 +113,15 @@ function menuGerarNoticia() {
   const imagem = pergunta_('Gerar notícia', 'Link de uma foto para a capa (Drive ou internet), se quiser.\n(Em branco: sem foto de capa.)')
   if (imagem === null) return
   try {
-    const r = geraNoticiaLivre_(assunto, imagem)
+    const r = comNovaTentativa_(() => geraNoticiaLivre_(assunto, imagem))
     mostraLink_('Notícia pronta', `"${r.titulo}"`, r.link)
   } catch (e) {
-    SpreadsheetApp.getUi().alert(`Não consegui gerar a notícia agora: ${e.message}\n\nSe for falta de cota do Gemini, tente mais tarde.`)
+    SpreadsheetApp.getUi().alert(`Não consegui gerar a notícia agora: ${e.message}\n\nSe for falta de cota do Gemini ou uma falha do Google Planilhas, tente de novo em alguns minutos. O detalhe fica em Execuções, no Apps Script.`)
   }
 }
 
 function menuPublicarPrevias() {
-  const n = publicaPostsLivres_()
+  const n = comNovaTentativa_(() => publicaPostsLivres_())
   SpreadsheetApp.getUi().alert(n ? `${n} post(s) publicado(s) na Tapitas News.` : 'Nenhuma prévia de meme ou notícia nova para publicar (aba MATERIAS_TESTE).')
 }
 
