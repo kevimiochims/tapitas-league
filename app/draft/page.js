@@ -285,6 +285,9 @@ export default function DraftPage() {
     const [draftData, setDraftData] = useState([])
     const [notesData, setNotesData] = useState([])
     const [gamesData, setGamesData] = useState([])
+    const [draftPhotoRows, setDraftPhotoRows] = useState([])
+    // Jogos disputados na temporada da NFL (ID do Sleeper → jogos), para o bust
+    const [gamesPlayed, setGamesPlayed] = useState({})
     const [playerCacheData, setPlayerCacheData] = useState([])
     const [loading, setLoading] = useState(true)
     const [season, setSeason] = useState('')
@@ -296,7 +299,16 @@ export default function DraftPage() {
     const [positionFilter, setPositionFilter] = useState('All Positions')
     const [playerNameFilter, setPlayerNameFilter] = useState('')
     const { setLeftSlot } = useDrawer()
-    const photos = DRAFT_PHOTOS?.[season] || []
+    // Fotos do Draft Day: aba DRAFT_FOTOS (Google Drive, sincronizada pelo
+    // Apps Script) ou, nas temporadas antigas, as do repositório (draftPhotos.js)
+    const photos = useMemo(() => {
+        const fromSheet = draftPhotoRows
+            .filter((r) => String(r?.Season || '').trim() === season && String(r?.Foto || '').trim() && !/^(n[aã]o|no|false|0)$/i.test(String(r?.Mostrar || '').trim()))
+            .sort((a, b) => (parseNumber(a?.Ordem) || 999) - (parseNumber(b?.Ordem) || 999) || String(a?.Arquivo || '').localeCompare(String(b?.Arquivo || '')))
+            .map((r) => ({ src: String(r.Foto).trim(), caption: String(r?.Legenda || '').trim(), remote: true }))
+        if (fromSheet.length) return fromSheet
+        return (DRAFT_PHOTOS?.[season] || []).map((p) => ({ ...p, src: `/images/draft/${season}/${p.file}` }))
+    }, [draftPhotoRows, season])
     const photoTouchStartX = useRef(null)
     const boardScrollRef = useRef(null)
     const boardTrackRef = useRef(null)
@@ -402,13 +414,26 @@ export default function DraftPage() {
     }, [season])
 
     useEffect(() => {
+        if (!season) return
+        let cancelled = false
+        fetch(`/api/league/games-played?season=${encodeURIComponent(season)}`)
+            .then((r) => (r.ok ? r.json() : {}))
+            .then((data) => { if (!cancelled) setGamesPlayed(data && typeof data === 'object' ? data : {}) })
+            .catch(() => { if (!cancelled) setGamesPlayed({}) })
+        return () => { cancelled = true }
+    }, [season])
+
+    useEffect(() => {
         async function load() {
-            const [draft, notes, games, playerCache] = await Promise.all([
+            const [draft, notes, games, playerCache, draftPhotos] = await Promise.all([
                 safeFetch(`${BASE_URL}/DRAFT_BOARD`),
                 safeFetch(`${BASE_URL}/DRAFT_NOTES`),
                 safeFetch(`${BASE_URL}/GAME_FACTS_ALL`),
                 safeFetch(`${BASE_URL}/_PLAYER_CACHE`),
+                safeFetch(`${BASE_URL}/DRAFT_FOTOS`),
             ])
+
+            setDraftPhotoRows(draftPhotos)
 
             setDraftData(draft)
             setNotesData(notes)
@@ -573,10 +598,25 @@ export default function DraftPage() {
             }
         })
 
-        const steal = [...draftedPlayersStats.filter((p) => p.pick >= 31)]
+        // Steal: sem as tags (a tag já é uma barganha de propósito: o jogador
+        // foi mantido numa pick bem abaixo do valor dele)
+        const steal = [...draftedPlayersStats.filter((p) => p.pick >= 31 && !p.tagged)]
             .sort((a, b) => b.fantasyPoints - a.fantasyPoints)[0]
 
-        const bust = [...draftedPlayersStats.filter((p) => p.pick <= 30)]
+        // Bust: só quem jogou pelo menos metade da temporada da NFL. Quem perdeu
+        // boa parte por lesão foi fatalidade, não bust. Sem a informação de jogos
+        // (Sleeper fora do ar), ninguém é excluído.
+        const gpOf = (p) => {
+            const id = getPlayerDataByFullName(p.player, playerLookup)?.playerId
+            return id && gamesPlayed[id] ? Number(gamesPlayed[id]) : null
+        }
+        const maxGp = Math.max(0, ...draftedPlayersStats.map(gpOf).filter(Boolean))
+        const playedEnough = (p) => {
+            if (!maxGp) return true
+            const gp = gpOf(p)
+            return gp !== null && gp >= maxGp / 2
+        }
+        const bust = [...draftedPlayersStats.filter((p) => p.pick <= 30 && playedEnough(p))]
             .sort((a, b) => a.fantasyPoints - b.fantasyPoints)[0]
 
         const sortedDraftTotals = Object.entries(draftTotals).sort((a, b) => b[1] - a[1])
@@ -591,7 +631,7 @@ export default function DraftPage() {
             steal,
             bust,
         }
-    }, [gamesData, season, seasonPicks])
+    }, [gamesData, season, seasonPicks, gamesPlayed, playerLookup])
 
     const notes = useMemo(() => {
         return notesData.filter((n) => String(n?.Season || '').trim() === season)
@@ -848,8 +888,8 @@ export default function DraftPage() {
                                 <AnimatePresence mode="wait">
                                     <motion.div key={photoIdx} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.4 }} className="absolute inset-0">
                                         {/* Foto inteira (contain) sobre uma cópia desfocada que preenche as sobras */}
-                                        <Image src={`/images/draft/${season}/${photos[photoIdx].file}`} alt="" aria-hidden fill sizes="100vw" className="scale-110 object-cover opacity-60 blur-2xl" />
-                                        <Image src={`/images/draft/${season}/${photos[photoIdx].file}`} alt={photos[photoIdx].caption || ''} fill sizes="(min-width: 1024px) 1100px, 100vw" className="object-contain" />
+                                        <Image src={photos[photoIdx].src} unoptimized={photos[photoIdx].remote} alt="" aria-hidden fill sizes="100vw" className="scale-110 object-cover opacity-60 blur-2xl" />
+                                        <Image src={photos[photoIdx].src} unoptimized={photos[photoIdx].remote} alt={photos[photoIdx].caption || ''} fill sizes="(min-width: 1024px) 1100px, 100vw" className="object-contain" />
                                         <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/60 to-transparent" />
                                         {photos[photoIdx].caption && (
                                             <div className="absolute bottom-3 left-3 right-16 text-[12px] font-medium text-white/90">{photos[photoIdx].caption}</div>

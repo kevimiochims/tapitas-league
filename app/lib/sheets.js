@@ -10,6 +10,7 @@ export const SHEET_ID = '1-dBrTduiDzy_FBxyY3K-1kiDvs1bWENlOIXk9Pn9imA'
 export const SHEET_TABS = new Set([
   'CALENDAR',
   'DRAFT_BOARD',
+  'DRAFT_FOTOS',
   'DRAFT_NOTES',
   'GAME_FACTS_ALL',
   'HEAD_TO_HEAD_SORTED',

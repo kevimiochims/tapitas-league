@@ -155,6 +155,12 @@ function ligaDoSleeperPorAno2026_(ano) {
 //      12 h, durante a temporada; playoffs e consolação entram quando definidos);
 //   5. quando a final (Tapitas Bowl) é importada, grava a classificação final
 //      (Standing) na TEAM_HISTORY_RAW;
+//   5b. assim que a temporada regular fecha, gera a tabela da temporada
+//      seguinte na CALENDAR (ver CALENDÁRIO DA TEMPORADA SEGUINTE);
+//   5c. Season Recap (quando a final é importada) e Draft Recap (quando o
+//      draft é importado), com o Gemini (recap-temporada.gs);
+//   5d. fotos novas na pasta do Drive do draft vão para a aba DRAFT_FOTOS
+//      (DraftImport.gs, "FOTOS DO DRAFT DAY");
 //   6. quando a temporada acaba no Sleeper, preenche o Tag_Ok (sim/não) da
 //      DRAFT_BOARD: "sim" = terminou a temporada no elenco do time que o
 //      draftou. Células já preenchidas (ex.: "tag") não mudam.
@@ -185,6 +191,14 @@ function tarefasDaTemporada2026_() {
   const calendario = Number(props.getProperty('CALENDARIO_ATUALIZADO_EM') || 0);
   if (ativa && Date.now() - calendario > 12 * 3600 * 1000) atualizaCalendario();
 
+  // Tabela da temporada seguinte: assim que a temporada regular fecha
+  const fechada = Number(l.settings && l.settings.last_scored_leg) || 0;
+  if (fechada >= CONFIG_2026.LAST_REG_SEASON_WEEK && !props.getProperty(`CALENDARIO_GERADO_${liga.season + 1}`)) {
+    const r = geraCalendarioProximaTemporada2026_();
+    Logger.log(`[CALENDÁRIO] ${r.ok ? '✔' : '✖'} ${r.texto}`);
+    if (r.ok) avisaImportacao2026_(`Tapitas: calendário de ${liga.season + 1}`, `A tabela da temporada regular de ${liga.season + 1} foi gerada e está na aba CALENDAR.\n\n${r.texto}\n\nDepois do draft de ${liga.season + 1}, ajuste os confrontos no Sleeper (um e-mail avisa as diferenças).`);
+  }
+
   if (!props.getProperty(`CLASSIFICACAO_${liga.season}`) && temFinalImportada2026_(liga.season)) {
     const r = preencheClassificacao2026_(liga.season);
     if (r.ok) {
@@ -194,6 +208,20 @@ function tarefasDaTemporada2026_() {
       props.setProperty(`CLASSIFICACAO_AVISO_${liga.season}`, '1');
       avisaImportacao2026_(`Tapitas: classificação de ${liga.season} não gravada`, `Não consegui gravar a classificação final de ${liga.season} sozinho: ${r.texto}\n\nA automação tenta de novo a cada execução.`);
     }
+  }
+
+  // Season Recap e Draft Recap (recap-temporada.gs): textos longos do Gemini,
+  // só no começo da execução (cada um leva até ~2,5 min)
+  const cedo = () => typeof EXECUCAO_INICIO_ === 'undefined' || Date.now() - EXECUCAO_INICIO_ < 90 * 1000;
+  if (typeof geraSeasonRecap_ === 'function' && cedo() && seasonRecapPendente_(liga.season)) {
+    try { const r = geraSeasonRecap_(liga.season); Logger.log(`[SEASON RECAP] ${r.ok ? '✔' : '✖'} ${r.texto}`); } catch (e) { Logger.log(`[SEASON RECAP] ✖ ${e.message} (tenta de novo na próxima execução)`); }
+  }
+  if (typeof geraDraftRecap_ === 'function' && cedo() && draftRecapPendente_(liga.season)) {
+    try { const r = geraDraftRecap_(liga.season); Logger.log(`[DRAFT RECAP] ${r.ok ? '✔' : '✖'} ${r.texto}`); } catch (e) { Logger.log(`[DRAFT RECAP] ✖ ${e.message} (tenta de novo na próxima execução)`); }
+  }
+
+  if (typeof sincronizaFotosDoDraft_ === 'function') {
+    try { const r = sincronizaFotosDoDraft_(); if (r.novas || r.removidas) Logger.log(`[FOTOS DO DRAFT] ${r.novas} nova(s), ${r.removidas} removida(s).`); } catch (e) { Logger.log(`[FOTOS DO DRAFT] ✖ ${e.message}`); }
   }
 
   if (l.status === 'complete' && !props.getProperty(`TAG_OK_${liga.season}`)) {
@@ -238,8 +266,6 @@ function atualizaCalendario() {
       linhas.push({ ano, w, a: nomeDoRoster2026_(game[0].roster_id), b: nomeDoRoster2026_(game[1].roster_id), tipo: rotulo.gameType });
     });
   }
-  if (!linhas.length) { Logger.log(`[CALENDAR] O Sleeper não devolveu confrontos de ${ano}.`); return; }
-
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName('CALENDAR');
   if (!sh) { sh = ss.insertSheet('CALENDAR'); sh.getRange(1, 1, 1, 4).setValues([['Season', 'Week', 'Team A', 'Team B']]); }
@@ -248,6 +274,35 @@ function atualizaCalendario() {
   const col = k => header.findIndex(h => h.toLowerCase() === k.toLowerCase());
   const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType');
   if (iS < 0 || iW < 0 || iA < 0 || iB < 0) { Logger.log('[CALENDAR] ✖ A aba CALENDAR precisa das colunas Season, Week, Team A e Team B.'); return; }
+
+  // Temporada regular com tabela gerada pela regra da liga (geraCalendarioProximaTemporada):
+  // a tabela da planilha vale; o Sleeper só é comparado (você ajusta lá na mão)
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(`CALENDARIO_GERADO_${ano}`)) {
+    const nossa = values.slice(1).filter(r => parseInt(r[iS]) === ano && Number(r[iW]) <= CONFIG_2026.LAST_REG_SEASON_WEEK && r[iA] && r[iB])
+      .map(r => ({ ano, w: Number(r[iW]), a: String(r[iA]).trim(), b: String(r[iB]).trim(), tipo: 'Reg Season' }));
+    const doSleeper = linhas.filter(x => x.w <= CONFIG_2026.LAST_REG_SEASON_WEEK);
+    const chave = x => [x.a, x.b].sort().join(' x ');
+    const diferencas = [];
+    for (let w = 1; w <= CONFIG_2026.LAST_REG_SEASON_WEEK; w++) {
+      const sl = doSleeper.filter(x => x.w === w).map(chave).sort();
+      if (!sl.length) continue;
+      const nos = nossa.filter(x => x.w === w).map(chave).sort();
+      if (sl.join('|') !== nos.join('|')) diferencas.push(`Semana ${w}: no Sleeper ${sl.join('; ')} · na tabela da liga ${nos.join('; ')}`);
+    }
+    const assinatura = diferencas.join('\n');
+    if (assinatura !== (props.getProperty(`CALENDARIO_DIFERENCAS_${ano}`) || '')) {
+      props.setProperty(`CALENDARIO_DIFERENCAS_${ano}`, assinatura);
+      if (diferencas.length) {
+        Logger.log(`[CALENDAR] O Sleeper ainda não segue a tabela de ${ano} em ${diferencas.length} semana(s).`);
+        avisaImportacao2026_(`Tapitas: ajustar os confrontos de ${ano} no Sleeper`, `Os confrontos do Sleeper ainda não seguem a tabela da liga (aba CALENDAR) em ${diferencas.length} semana(s):\n\n${diferencas.join('\n')}\n\nQuando você ajustar no Sleeper, chega um e-mail confirmando.`);
+      } else if (doSleeper.length) {
+        avisaImportacao2026_(`Tapitas: Sleeper com a tabela de ${ano}`, `Os confrontos da temporada regular de ${ano} no Sleeper agora são iguais aos da tabela da liga.`);
+      }
+    }
+    linhas.splice(0, linhas.length, ...nossa.concat(linhas.filter(x => x.w > CONFIG_2026.LAST_REG_SEASON_WEEK)));
+  }
+  if (!linhas.length) { Logger.log(`[CALENDAR] O Sleeper não devolveu confrontos de ${ano}.`); return; }
   const outras = values.slice(1).filter(r => parseInt(r[iS]) !== ano && r.some(c => c !== ''));
   const novas = linhas.map(x => {
     const r = header.map(() => '');
@@ -260,6 +315,216 @@ function atualizaCalendario() {
   sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
   PropertiesService.getScriptProperties().setProperty('CALENDARIO_ATUALIZADO_EM', String(Date.now()));
   Logger.log(`[CALENDAR] ${novas.length} confronto(s) de ${ano} gravados (semanas ${linhas[0].w} a ${linhas[linhas.length - 1].w}).`);
+}
+
+// =============================================================================
+// CALENDÁRIO DA TEMPORADA SEGUINTE (regra da liga)
+// -----------------------------------------------------------------------------
+// Assim que a temporada regular termina (o Sleeper fecha a semana 14), a
+// tabela da temporada seguinte é gerada e gravada na aba CALENDAR (Season =
+// ano seguinte, semanas 1 a 14). Você recebe um e-mail com ela. Regra:
+//   - 2 jogos contra cada adversário da própria divisão (NFC/AFC);
+//   - 1 jogo contra cada time da outra divisão;
+//   - semana 14: 1º x 1º, 2º x 2º... das duas divisões, pela classificação
+//     final da temporada regular que acabou (a do Sleeper, por divisão).
+// A ordem das semanas é sorteada evitando repetir o mesmo confronto na mesma
+// semana dos últimos 3 anos, revanche em semanas seguidas e a revanche da
+// divisão muito perto do primeiro jogo.
+// Divisões e classificação vêm do Sleeper; sem ele, DIVISOES_PADRAO_2026.
+// Depois do draft o Sleeper sorteia outros confrontos: você ajusta lá na mão.
+// A tabela da planilha continua valendo, e um e-mail lista as semanas em que o
+// Sleeper ainda está diferente (e avisa quando ficar igual).
+// Na mão: geraCalendarioProximaTemporada() (refaz a tabela do ano seguinte).
+// =============================================================================
+const DIVISOES_PADRAO_2026 = {
+  NFC: ['OldBrady', 'Pequers Verde', 'Rincao Settlers', 'Patrolao Squad', 'Peytao da Massa'],
+  AFC: ['Howmuch', 'I am Megatron', 'Ocupa e Resiste', 'H-Lera do Mahl', 'Moneyball'],
+};
+
+function geraCalendarioProximaTemporada() {
+  const r = geraCalendarioProximaTemporada2026_();
+  Logger.log(`[CALENDÁRIO] ${r.ok ? '✔' : '✖'} ${r.texto}`);
+}
+
+// Divisões com os times na ordem da classificação final da temporada regular
+function divisoesComClassificacao2026_() {
+  const liga = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}`) || {};
+  const rosters = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}/rosters`) || [];
+  const meta = liga.metadata || {};
+  const n = v => Number(v) || 0;
+  const porDiv = {};
+  rosters.forEach(r => {
+    const s = r.settings || {};
+    const d = n(s.division);
+    if (!d) return;
+    const nome = meta[`division_${d}`] || `Divisão ${d}`;
+    (porDiv[nome] = porDiv[nome] || []).push({ time: nomeDoRoster2026_(r.roster_id), v: n(s.wins) + n(s.ties) / 2, pf: n(s.fpts) + n(s.fpts_decimal) / 100 });
+  });
+  const nomes = Object.keys(porDiv);
+  if (nomes.length === 2 && nomes.every(k => porDiv[k].length === 5)) {
+    const out = {};
+    nomes.forEach(k => { out[k] = porDiv[k].sort((a, b) => b.v - a.v || b.pf - a.pf).map(x => x.time); });
+    return { divisoes: out, origem: 'Sleeper' };
+  }
+  // Sem divisões no Sleeper: as padrão, ordenadas pela campanha na planilha
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL');
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues().filter(r => parseInt(r[0]) === CONFIG_2026.YEAR && String(r[8]).trim() === 'Reg Season');
+  const camp = {};
+  rows.forEach(r => { const t = String(r[2]).trim(); camp[t] = camp[t] || { v: 0, pf: 0 }; if (r[6] === 'W') camp[t].v++; if (r[6] === 'T') camp[t].v += 0.5; camp[t].pf += Number(r[4]) || 0; });
+  const out = {};
+  Object.keys(DIVISOES_PADRAO_2026).forEach(k => { out[k] = DIVISOES_PADRAO_2026[k].slice().sort((a, b) => ((camp[b] || {}).v || 0) - ((camp[a] || {}).v || 0) || ((camp[b] || {}).pf || 0) - ((camp[a] || {}).pf || 0)); });
+  return { divisoes: out, origem: 'planilha' };
+}
+
+// Confrontos da temporada regular dos últimos anos: "semana|A x B" → ano
+function historicoDeConfrontos2026_(anos) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL');
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues();
+  const mapa = {};
+  rows.forEach(r => {
+    const ano = parseInt(r[0]);
+    if (anos.indexOf(ano) < 0 || String(r[8]).trim() !== 'Reg Season') return;
+    const w = parseInt(String(r[1]).replace(/[^0-9]/g, ''));
+    mapa[`${w}|${[String(r[2]).trim(), String(r[3]).trim()].sort().join(' x ')}`] = ano;
+  });
+  return mapa;
+}
+
+function geraCalendarioProximaTemporada2026_() {
+  const proximo = CONFIG_2026.YEAR + 1;
+  const d = divisoesComClassificacao2026_();
+  const nomes = Object.keys(d.divisoes);
+  const historico = historicoDeConfrontos2026_([CONFIG_2026.YEAR, CONFIG_2026.YEAR - 1, CONFIG_2026.YEAR - 2]);
+  const tabela = sorteiaTabela2026_(d.divisoes[nomes[0]], d.divisoes[nomes[1]], historico, CONFIG_2026.YEAR, proximo);
+  if (!tabela) return { ok: false, texto: 'não consegui montar a tabela (regra impossível com essas divisões)' };
+
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('CALENDAR');
+  if (!sh) { sh = ss.insertSheet('CALENDAR'); sh.getRange(1, 1, 1, 4).setValues([['Season', 'Week', 'Team A', 'Team B']]); }
+  const values = sh.getDataRange().getValues();
+  const header = values[0].map(h => String(h || '').trim());
+  const col = k => header.findIndex(h => h.toLowerCase() === k.toLowerCase());
+  const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType');
+  if (iS < 0 || iW < 0 || iA < 0 || iB < 0) return { ok: false, texto: 'a aba CALENDAR precisa das colunas Season, Week, Team A e Team B' };
+  const outras = values.slice(1).filter(r => parseInt(r[iS]) !== proximo && r.some(c => c !== ''));
+  const novas = [];
+  tabela.semanas.forEach((jogos, k) => jogos.forEach(([a, b]) => {
+    const r = header.map(() => '');
+    r[iS] = proximo; r[iW] = k + 1; r[iA] = a; r[iB] = b;
+    if (iT >= 0) r[iT] = 'Reg Season';
+    novas.push(r);
+  }));
+  const tudo = [header].concat(outras, novas);
+  sh.getRange(1, 1, Math.max(values.length, tudo.length), header.length).clearContent();
+  sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
+  const props = PropertiesService.getScriptProperties();
+  props.setProperty(`CALENDARIO_GERADO_${proximo}`, '1');
+  props.deleteProperty(`CALENDARIO_DIFERENCAS_${proximo}`);
+
+  const texto = `Tabela da temporada regular de ${proximo} (divisões e classificação: ${d.origem}):\n` +
+    nomes.map(k => `${k}: ${d.divisoes[k].map((t, i) => `${i + 1}º ${t}`).join(', ')}`).join('\n') + '\n\n' +
+    tabela.semanas.map((jogos, k) => `Semana ${k + 1}: ${jogos.map(j => j.join(' x ')).join(' · ')}`).join('\n') +
+    `\n\nConfrontos repetidos na mesma semana dos últimos 3 anos: ${tabela.repetidos}.`;
+  return { ok: true, texto };
+}
+
+// Sorteio da tabela: semanas 1 a 13 (divisão em turno e returno, um jogo contra
+// cada time da outra divisão) e semana 14 (mesma posição na divisão)
+function sorteiaTabela2026_(divA, divB, historico, ultimoAno, ano) {
+  let seed = ano * 7919;
+  const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const embaralha = arr => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const x = a[i]; a[i] = a[j]; a[j] = x; } return a; };
+  const chave = (a, b) => [a, b].sort().join(' x ');
+  // Turno de 5 times (método do círculo): 5 rodadas de 2 jogos + 1 de folga
+  const turno = times => {
+    const arr = times.concat([null]);
+    const rodadas = [];
+    for (let r = 0; r < 5; r++) {
+      const jogos = [];
+      let folga = null;
+      for (let i = 0; i < 3; i++) {
+        const x = arr[i], y = arr[5 - i];
+        if (x === null) folga = y; else if (y === null) folga = x; else jogos.push([x, y]);
+      }
+      rodadas.push({ jogos, folga });
+      arr.splice(1, 0, arr.pop());
+    }
+    return rodadas;
+  };
+  const final = divA.map((t, i) => [t, divB[i]]);
+  const finalChaves = new Set(final.map(j => chave(j[0], j[1])));
+  let melhor = null;
+  for (let tentativa = 0; tentativa < 600; tentativa++) {
+    const ra = turno(embaralha(divA)), rb = turno(embaralha(divB));
+    const p1 = embaralha([0, 1, 2, 3, 4]), p2 = embaralha([0, 1, 2, 3, 4]), p3 = embaralha([0, 1, 2, 3, 4]);
+    // Rodadas com folga: os dois times de folga (um de cada divisão) se enfrentam
+    const usados = new Set();
+    let ok = true;
+    const rodadas = [];
+    for (let k = 0; k < 5 && ok; k++) {
+      const a1 = ra[k], b1 = rb[p1[k]];
+      const a2 = ra[p2[k]], b2 = rb[p3[k]];
+      const c1 = chave(a1.folga, b1.folga), c2 = chave(a2.folga, b2.folga);
+      if (usados.has(c1) || usados.has(c2) || c1 === c2) { ok = false; break; }
+      usados.add(c1); usados.add(c2);
+      rodadas.push(a1.jogos.concat(b1.jogos, [[a1.folga, b1.folga]]));
+      rodadas.push(a2.jogos.concat(b2.jogos, [[a2.folga, b2.folga]]));
+    }
+    if (!ok) continue;
+    // Os 15 confrontos entre divisões que sobraram viram 3 rodadas completas
+    const resto = [];
+    divA.forEach(a => divB.forEach(b => { if (!usados.has(chave(a, b))) resto.push([a, b]); }));
+    const cheias = decompoe2026_(resto, divA, divB);
+    if (!cheias) continue;
+    const todas = rodadas.concat(cheias);
+    // Várias ordens das mesmas rodadas. Pontuação: quanto menor, melhor
+    for (let ordem = 0; ordem < 60; ordem++) {
+      const semanas = embaralha(todas).concat([final]);
+      let pontos = 0, repetidos = 0;
+      const ultimaVez = {};
+      semanas.forEach((jogos, w) => jogos.forEach(([a, b]) => {
+        const c = chave(a, b);
+        const ano0 = historico[`${w + 1}|${c}`];
+        if (ano0) { repetidos++; pontos += ano0 === ultimoAno ? 30 : ano0 === ultimoAno - 1 ? 15 : 8; }
+        if (ultimaVez[c] !== undefined) {
+          const gap = w - ultimaVez[c];
+          if (gap === 1) pontos += 1000;
+          else if (gap < 4) pontos += 60 / gap;
+        }
+        ultimaVez[c] = w;
+      }));
+      if (!melhor || pontos < melhor.pontos) melhor = { pontos, repetidos, semanas };
+      if (melhor.pontos === 0) break;
+    }
+    if (melhor && melhor.pontos === 0) break;
+  }
+  if (!melhor || melhor.pontos >= 1000) return null;
+  return melhor;
+}
+
+// 3 rodadas completas (5 jogos cada) com os confrontos que sobraram entre divisões
+function decompoe2026_(pares, divA, divB) {
+  const rodadas = [];
+  let restantes = pares.slice();
+  for (let r = 0; r < 3; r++) {
+    const escolha = [];
+    const usadosB = new Set();
+    const busca = i => {
+      if (i === divA.length) return true;
+      const opcoes = restantes.filter(p => p[0] === divA[i] && !usadosB.has(p[1]));
+      for (let k = 0; k < opcoes.length; k++) {
+        escolha.push(opcoes[k]); usadosB.add(opcoes[k][1]);
+        if (busca(i + 1)) return true;
+        escolha.pop(); usadosB.delete(opcoes[k][1]);
+      }
+      return false;
+    };
+    if (!busca(0)) return null;
+    rodadas.push(escolha.slice());
+    const tirados = new Set(escolha.map(p => p.join('|')));
+    restantes = restantes.filter(p => !tirados.has(p.join('|')));
+  }
+  return rodadas;
 }
 
 // =============================================================================
