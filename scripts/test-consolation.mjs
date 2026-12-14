@@ -745,5 +745,21 @@ check('draft terminou: troca para a liga nova na hora, grava a DRAFT_BOARD de 20
   assert.ok(terminou.mails.some(m => /draft de 2026 importado/.test(m.subject)))
 })
 
+console.log('\n15) CALENDAR sempre em ordem')
+const ord = runAppsScript({ extra: p => (/^\/league\/\d+\/matchups\/([1-9]|1[0-3])$/.test(p) ? [] : /^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+;[14].forEach(w => ord.context.__importa(w))
+// Tabela de 2026 gerada antes das semanas 15 a 17 de 2025 entrarem
+ord.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B'], [2024, 1, 'Howmuch', 'Moneyball']]))
+ord.context.geraCalendarioProximaTemporada2026_()
+ord.context.__week = 17
+ord.context.atualizaCalendario()
+check('tabela do ano seguinte gravada antes dos playoffs: a aba continua ordenada por temporada e semana', () => {
+  const d = ord.sheets.get('CALENDAR').data.slice(1)
+  const chave = r => r[0] * 100 + r[1]
+  assert.ok(d.every((r, i) => i === 0 || chave(d[i - 1]) <= chave(r)), d.map(r => `${r[0]}/${r[1]}`).join(' '))
+  assert.ok(d.some(r => r[0] === 2025 && r[1] === 17) && d.some(r => r[0] === 2026))
+  assert.ok(d.findIndex(r => r[0] === 2026) > d.findIndex(r => r[0] === 2025 && r[1] === 17))
+})
+
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
 process.exit(failures ? 1 : 0)
