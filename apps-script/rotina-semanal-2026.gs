@@ -148,7 +148,9 @@ function ligaDoSleeperPorAno2026_(ano) {
 // chama esta função antes de tudo. Ela:
 //   1. confere se a liga renovada do Sleeper já vale (draft começou);
 //   2. importa o draft da temporada sozinha quando ele TERMINA no Sleeper (uma
-//      vez; você recebe um e-mail). importDraftBoard() continua valendo na mão;
+//      vez; você recebe um e-mail), em até 10 min se o draft estiver marcado
+//      no Sleeper (ver DRAFT NA HORA EM QUE TERMINA). importDraftBoard()
+//      continua valendo na mão;
 //   3. atualiza a _PLAYER_CACHE com todos os jogadores novos do Sleeper uma vez
 //      por semana (de quarta a domingo, para não pesar na terça dos recaps);
 //   4. refaz a aba CALENDAR da temporada com os confrontos do Sleeper (a cada
@@ -169,6 +171,8 @@ function ligaDoSleeperPorAno2026_(ano) {
 function tarefasDaTemporada2026_() {
   const liga = ligaAtualSleeper2026_();
   const props = PropertiesService.getScriptProperties();
+  // Draft marcado ou rolando no Sleeper: confere a cada 10 min até terminar
+  try { agendaAcompanhamentoDoDraft_(liga); } catch (e) { Logger.log(`[DRAFT] ✖ ${e.message}`); }
 
   if (typeof importDraftBoard === 'function' && !draftJaImportado2026_(liga.season)) {
     const drafts = fetchSleeper2026(`/league/${liga.id}/drafts`) || [];
@@ -709,6 +713,79 @@ function preencheTagOk2026_(ano) {
     if (v === 'sim') sim++; else nao++;
   });
   return { ok: true, texto: `Tag_Ok de ${ano}: ${sim} "sim", ${nao} "não"${mantidas ? `, ${mantidas} já preenchida(s) mantida(s)` : ''}.` };
+}
+
+// =============================================================================
+// DRAFT NA HORA EM QUE TERMINA
+// -----------------------------------------------------------------------------
+// Sem isso o draft só entraria na execução das 9h ou das 15h seguinte. Quando a
+// automação vê um draft MARCADO (data e hora definidas no Sleeper) ou ROLANDO,
+// ela cria um gatilho de uma vez só (acompanhaDraft) para a hora do início e,
+// enquanto o draft não termina, confere de novo a cada 10 min. Quando termina:
+// importa a DRAFT_BOARD, atualiza a _PLAYER_CACHE com os rookies e escreve o
+// Draft Recap. Depois apaga o próprio gatilho. Desiste depois de 16 h rolando.
+// Dica: marque a data e a hora do draft no Sleeper (Draft → Settings).
+// =============================================================================
+const DRAFT_ACOMPANHA_HANDLER = 'acompanhaDraft';
+const DRAFT_ACOMPANHA_MS = 10 * 60 * 1000;
+
+// O draft da temporada que está para começar (liga renovada) ou da atual
+function draftDaVez2026_(liga) {
+  const prox = proximaLigaSleeper2026_(liga);
+  const alvo = prox || liga;
+  const drafts = fetchSleeper2026(`/league/${alvo.id}/drafts`) || [];
+  const d = drafts.find(x => String(x.season) === String(alvo.season)) || drafts[0];
+  return d ? { liga: alvo, draft: d } : null;
+}
+
+function agendaAcompanhaDraft_(quando) {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === DRAFT_ACOMPANHA_HANDLER).forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger(DRAFT_ACOMPANHA_HANDLER).timeBased().at(new Date(quando)).create();
+}
+
+function agendaAcompanhamentoDoDraft_(liga) {
+  const x = draftDaVez2026_(liga);
+  if (!x || draftJaImportado2026_(x.liga.season)) return;
+  const jaTem = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === DRAFT_ACOMPANHA_HANDLER);
+  if (jaTem) return;
+  const inicio = Number(x.draft.start_time) || 0;
+  if (x.draft.status === 'drafting' || x.draft.status === 'paused') {
+    agendaAcompanhaDraft_(Date.now() + DRAFT_ACOMPANHA_MS);
+    Logger.log(`[DRAFT] Draft de ${x.liga.season} rolando: confiro de novo a cada 10 min.`);
+  } else if (inicio > Date.now() && inicio - Date.now() < 7 * 24 * 3600 * 1000) {
+    agendaAcompanhaDraft_(inicio + 30 * 60 * 1000);
+    Logger.log(`[DRAFT] Draft de ${x.liga.season} marcado para ${Utilities.formatDate(new Date(inicio), 'America/Sao_Paulo', 'dd/MM HH:mm')}: começo a conferir meia hora depois.`);
+  }
+}
+
+// Gatilho de uma vez só (criado acima). Não precisa rodar na mão.
+function acompanhaDraft() {
+  const props = PropertiesService.getScriptProperties();
+  const liga = ligaAtualSleeper2026_();
+  const x = draftDaVez2026_(liga);
+  if (!x || draftJaImportado2026_(x.liga.season)) { agendaLimpa2026_(); return; }
+  if (x.draft.status === 'complete') {
+    agendaLimpa2026_();
+    // A liga nova já vale (o draft aconteceu): esquece a liga guardada
+    props.deleteProperty(PROP_LIGA_SLEEPER_2026);
+    LIGA_ATUAL_MEMO_2026_ = null;
+    Logger.log(`[DRAFT] O draft de ${x.liga.season} terminou: importando agora.`);
+    tarefasDaTemporada2026_();
+    return;
+  }
+  const desde = Number(props.getProperty('DRAFT_ACOMPANHA_DESDE') || 0) || Date.now();
+  props.setProperty('DRAFT_ACOMPANHA_DESDE', String(desde));
+  if (Date.now() - desde > 16 * 3600 * 1000) {
+    agendaLimpa2026_();
+    Logger.log('[DRAFT] Draft rolando há mais de 16 h: paro de conferir a cada 10 min (a automação das 9h/15h continua).');
+    return;
+  }
+  agendaAcompanhaDraft_(Date.now() + DRAFT_ACOMPANHA_MS);
+}
+
+function agendaLimpa2026_() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === DRAFT_ACOMPANHA_HANDLER).forEach(t => ScriptApp.deleteTrigger(t));
+  PropertiesService.getScriptProperties().deleteProperty('DRAFT_ACOMPANHA_DESDE');
 }
 
 function draftJaImportado2026_(ano) {
