@@ -9,7 +9,9 @@
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronLeft, ExternalLink, ImagePlus, Loader2, Sparkles } from 'lucide-react'
-import { CardShell, PageBar, PageShell, Segmented } from '../../components/ui'
+import { CardShell, PageBar, PageShell, Segmented, Tag } from '../../components/ui'
+import NewsMedia from '../../components/NewsMedia'
+import NewsMarkdown from '../../components/NewsMarkdown'
 
 const SENHA_KEY = 'tapitas-posts-senha'
 const NOME_KEY = 'tapitas-posts-nome'
@@ -67,6 +69,7 @@ export default function PublicarPage() {
   const [titulo, setTitulo] = useState('')
   const [subtitulo, setSubtitulo] = useState('')
   const [categoria, setCategoria] = useState('Notícia')
+  const [tamanho, setTamanho] = useState('curto')
   const [modoImagem, setModoImagem] = useState('charge')
   const [link, setLink] = useState('')
   const [arquivo, setArquivo] = useState(null)
@@ -88,6 +91,7 @@ export default function PublicarPage() {
   // Notícia pode ficar sem imagem e meme não; texto próprio não tem charge
   const trocaTipo = t => {
     setTipo(t)
+    setTamanho(t === 'noticia' ? 'longo' : 'curto')
     if (t === 'meme' && modoImagem === 'nenhuma') setModoImagem('charge')
     if (t === 'proprio' && modoImagem === 'charge') setModoImagem('foto')
   }
@@ -130,6 +134,7 @@ export default function PublicarPage() {
         titulo: proprio ? titulo.trim() : '',
         subtitulo: proprio ? subtitulo.trim() : '',
         categoria: proprio ? categoria : '',
+        tamanho: proprio ? '' : tamanho,
         assunto: assunto.trim(),
         nome: nome.trim(),
         charge: modoImagem === 'charge',
@@ -181,10 +186,52 @@ export default function PublicarPage() {
   return (
     <PageShell>
       <PageBar title="Publicar" right={voltar} />
-      <div className="mx-auto max-w-[680px]">
+      <div className={`mx-auto ${pedido?.estado === 'pronto' ? 'max-w-[1100px]' : 'max-w-[680px]'}`}>
         {erro && <div className="mb-2 rounded-xl bg-[#FDECEE] px-4 py-3 text-[13px] text-[#B01A26]">{erro}</div>}
 
-        {pedido ? (
+        {pedido?.estado === 'pronto' ? (
+          <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-4">
+            {/* O post como vai aparecer no site */}
+            <article className="mb-2 overflow-hidden rounded-xl bg-white">
+              <div className="bg-[#FFF7E0] px-4 py-2 text-[12px] font-semibold text-[#8A6A00] sm:px-8">Prévia: ainda não está no site. {pedido.imagens?.length > 1 ? 'Escolha a imagem e publique' : 'Publique ou descarte'} <span className="lg:hidden">no fim da página</span><span className="hidden lg:inline">ao lado</span>.</div>
+              <div className="px-4 pb-4 pt-4 sm:px-8 sm:pt-6">
+                {pedido.categoria && <Tag tone="navy">{pedido.categoria}</Tag>}
+                <h1 className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-[#111] sm:text-[34px]">{pedido.titulo}</h1>
+                {pedido.subtitulo && <p className="mt-3 text-[16px] leading-relaxed text-[#3F4757] sm:text-[18px]">{pedido.subtitulo}</p>}
+                {pedido.autor && <div className="mt-3 text-[13px] font-semibold text-[#111]">{pedido.autor}</div>}
+              </div>
+              {pedido.imagens?.length > 0 && <NewsMedia url={pedido.imagens[Math.min(escolhida, pedido.imagens.length - 1)]} alt={pedido.titulo} />}
+              <div className="px-4 py-6 text-[16px] sm:px-8 sm:py-8">
+                <NewsMarkdown content={pedido.conteudo} />
+              </div>
+            </article>
+
+            {/* Escolha da imagem e publicação */}
+            <aside className="lg:sticky lg:top-4">
+              <CardShell title="Prévia pronta" subtitle="Só vai para o site quando você publicar.">
+                <div className="space-y-4 p-4">
+                  {pedido.imagens?.length > 1 && (
+                    <div>
+                      <Rotulo extra="toque para escolher">Qual imagem vai no post?</Rotulo>
+                      <div className="grid grid-cols-2 gap-2">
+                        {pedido.imagens.map((src, i) => (
+                          <button key={src} type="button" onClick={() => setEscolhida(i)} className={`overflow-hidden rounded-lg border-2 transition-colors ${escolhida === i ? 'border-[#D01F2D]' : 'border-transparent opacity-60 hover:opacity-100'}`}>
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={src} alt={`Opção ${i + 1}`} className="aspect-square w-full bg-[#F1F2F4] object-cover" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  <button type="button" disabled={enviando} onClick={() => acao('publicar')} className={`${botao} w-full bg-[#D01F2D] text-white hover:bg-[#B01A26]`}>
+                    {enviando && <Loader2 className="h-4 w-4 animate-spin" />} Publicar na Tapitas News
+                  </button>
+                  <button type="button" disabled={enviando} onClick={() => acao('descartar')} className={`${botao} w-full bg-[#F1F2F4] text-[#111] hover:bg-[#E6E8EB]`}>Descartar</button>
+                </div>
+              </CardShell>
+            </aside>
+          </div>
+        ) : pedido ? (
           <CardShell title={pedido.estado === 'publicado' ? 'Publicado!' : pedido.estado === 'pronto' ? 'Prévia pronta' : pedido.estado === 'erro' ? 'Não deu certo' : `Gerando o ${nomeTipo}…`}>
             <div className="space-y-4 p-4">
               {ativo && (
@@ -199,35 +246,6 @@ export default function PublicarPage() {
 
               {pedido.estado === 'erro' && (
                 <p className="text-[13px] leading-relaxed text-[#374151]">{pedido.erro || 'Erro desconhecido.'} Se for falta de cota do Gemini ou da Cloudflare, tente de novo mais tarde.</p>
-              )}
-
-              {pedido.estado === 'pronto' && (
-                <>
-                  <div>
-                    <div className="text-[17px] font-bold leading-snug text-[#111]">{pedido.titulo}</div>
-                    {pedido.subtitulo && <div className="mt-1 text-[13px] text-[#6B7280]">{pedido.subtitulo}</div>}
-                  </div>
-                  {pedido.imagens?.length > 1 && <Rotulo extra="toque para escolher">Qual imagem vai no post?</Rotulo>}
-                  {pedido.imagens?.length > 0 && (
-                    <div className={`grid gap-2 ${pedido.imagens.length > 1 ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                      {pedido.imagens.map((src, i) => (
-                        <button key={src} type="button" onClick={() => setEscolhida(i)} className={`overflow-hidden rounded-lg border-2 transition-colors ${escolhida === i || pedido.imagens.length === 1 ? 'border-[#D01F2D]' : 'border-transparent opacity-70 hover:opacity-100'}`}>
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img src={src} alt={`Opção ${i + 1}`} className="aspect-square w-full bg-[#F1F2F4] object-cover" />
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <a href={`/news/${pedido.slug}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#02275F] hover:underline">
-                    Ler a prévia inteira <ExternalLink className="h-3.5 w-3.5" />
-                  </a>
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" disabled={enviando} onClick={() => acao('publicar')} className={`${botao} bg-[#D01F2D] text-white hover:bg-[#B01A26]`}>
-                      {enviando && <Loader2 className="h-4 w-4 animate-spin" />} Publicar na Tapitas News
-                    </button>
-                    <button type="button" disabled={enviando} onClick={() => acao('descartar')} className={`${botao} bg-[#F1F2F4] text-[#111] hover:bg-[#E6E8EB]`}>Descartar</button>
-                  </div>
-                </>
               )}
 
               {pedido.estado === 'publicado' && (
@@ -281,6 +299,13 @@ export default function PublicarPage() {
                     placeholder={proprio ? 'Escreva o post. Para pôr uma foto ou GIF no meio do texto: ![legenda](link)' : tipo === 'meme' ? 'Conte o que aconteceu (pode colar uma notícia inteira). Em branco: a IA escolhe a história mais engraçada da última rodada.' : 'Conte o que aconteceu, com os detalhes. O que você escrever é tratado como verdade.'}
                   />
                 </div>
+
+                {!proprio && (
+                  <div>
+                    <Rotulo extra={{ curto: '80 a 150 palavras', medio: '200 a 350 palavras', longo: '450 a 700 palavras' }[tamanho]}>Tamanho do texto</Rotulo>
+                    <Segmented full options={[['curto', 'Curto'], ['medio', 'Médio'], ['longo', 'Longo']]} value={tamanho} onChange={setTamanho} />
+                  </div>
+                )}
 
                 <div>
                   <Rotulo>Imagem</Rotulo>
