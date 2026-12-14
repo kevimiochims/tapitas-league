@@ -106,6 +106,7 @@ function makeSheet(name, rows = []) {
   const sheet = {
     name, data,
     getLastRow: () => data.length,
+    getLastColumn: () => Math.max(0, ...data.map(r => r.length)),
     getMaxRows: () => data.length,
     getRange(r, c, nr = 1, nc = 1) {
       return {
@@ -114,6 +115,7 @@ function makeSheet(name, rows = []) {
         setValues(v) { v.forEach((row, i) => { data[r - 1 + i] = data[r - 1 + i] || []; row.forEach((x, j) => { data[r - 1 + i][c - 1 + j] = x }) }); return this },
         setValue(x) { data[r - 1] = data[r - 1] || []; data[r - 1][c - 1] = x; return this },
         setFontWeight() { return this },
+        setWrapStrategy() { return this },
         clearContent() { for (let i = 0; i < nr; i++) for (let j = 0; j < nc; j++) { if (data[r - 1 + i]) data[r - 1 + i][c - 1 + j] = '' } return this },
         getFormulas: () => Array.from({ length: nr }, () => Array.from({ length: nc }, () => '')),
       }
@@ -759,6 +761,65 @@ check('tabela do ano seguinte gravada antes dos playoffs: a aba continua ordenad
   assert.ok(d.every((r, i) => i === 0 || chave(d[i - 1]) <= chave(r)), d.map(r => `${r[0]}/${r[1]}`).join(' '))
   assert.ok(d.some(r => r[0] === 2025 && r[1] === 17) && d.some(r => r[0] === 2026))
   assert.ok(d.findIndex(r => r[0] === 2026) > d.findIndex(r => r[0] === 2025 && r[1] === 17))
+})
+
+console.log('\n16) Meme e notícia sob demanda (menu Tapitas)')
+const posts = runAppsScript({ files: ['materia-semanal.gs', 'meme-semanal.gs', 'posts-sob-demanda.gs'], extra: p => (/^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+;[14].forEach(w => posts.context.__importa(w))
+// Power Ranking da semana 14 (a "última rodada fechada")
+const gfp = posts.sheets.get('GAME_FACTS_ALL').data
+gfp[0].push('Power Ranking')
+gfp.slice(1).forEach((r, i) => { r[gfp[0].length - 1] = (i % 10) + 1 })
+posts.sheets.set('MEMES', makeSheet('MEMES', [['id', 'title', 'subtitle', 'slug', 'category', 'date', 'imageUrl', 'content', 'author']]))
+vm.runInContext(`
+  var __pedidos = [];
+  var GEMINI_RESERVA_LONGA_MS = 150000;
+  SpreadsheetApp.WrapStrategy = { CLIP: 'clip' };
+  function semAcento_(v) { return String(v || '').normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase() }
+  function recapConfig_() { return { site: 'https://site', token: '' } }
+  function loreTexto_() { return '' }
+  function pautaItens_() { return [] }
+  function imagemParaSite_(link, nome) { return '/api/pr-photo/copia-' + nome }
+  function avisaSiteNovaNoticia_() { __pedidos.push('aviso') }
+  function buscaTexto_(url) { __pedidos.push(url); return url.indexOf('format=json') >= 0 ? JSON.stringify({ matchups: [{ teams: ['Howmuch', 'Moneyball'] }] }) : 'DOSSIE' }
+  function chamaGemini_(cfg, sistema, texto) {
+    __pedidos.push(texto);
+    if (sistema.indexOf('NOTÍCIA') >= 0) return { texto: 'TÍTULO: Comissário anuncia novidade\\nLINHA FINA: E ninguém esperava\\n---\\n' + Array(80).fill('texto da noticia').join(' '), modelo: 'm' };
+    return { texto: JSON.stringify({ titulo: 'Meme do momento', legenda: 'Que fase', times: ['Howmuch'], cena: 'a scene', texto: 'post do meme' }), modelo: 'm' };
+  }
+  function desenhaCharge_() { return { setName: function () { return this } } }
+  var __charges = 0;
+  function salvaImagemMeme_() { __charges++; return 'https://site/api/pr-photo/charge' + __charges }
+`, posts.context)
+const noticia = posts.context.geraNoticiaLivre_('O comissário vai trazer o troféu novo no draft', 'https://drive.google.com/file/d/abc/view')
+const tst = () => posts.sheets.get('MATERIAS_TESTE').data
+check('notícia sob demanda: prévia na MATERIAS_TESTE (categoria Notícia), com o assunto do editor e a capa', () => {
+  assert.match(noticia.slug, /^teste-noticia-/)
+  const linha = tst().find(r => r[3] === noticia.slug)
+  assert.ok(linha, 'prévia não gravada')
+  assert.equal(linha[1], 'Comissário anuncia novidade')
+  assert.equal(linha[4], 'Notícia')
+  assert.equal(linha[6], `/api/pr-photo/copia-${noticia.slug}`)
+  const prompt = vm.runInContext('__pedidos', posts.context).find(t => String(t).includes('ASSUNTO ESCOLHIDO'))
+  assert.match(prompt, /troféu novo no draft/)
+})
+const meme = posts.context.geraMemeLivre_('Howmuch perdeu de novo no último minuto', '')
+check('meme sob demanda: prévia com as duas charges e o assunto do editor', () => {
+  assert.match(meme.slug, /^teste-meme-livre-/)
+  const linha = tst().find(r => r[3] === meme.slug)
+  assert.equal(linha[4], 'Meme')
+  assert.equal(String(linha[6]).split('|').length, 2)
+  const prompt = vm.runInContext('__pedidos', posts.context).filter(t => String(t).includes('ASSUNTO ESCOLHIDO PELO EDITOR')).pop()
+  assert.match(prompt, /perdeu de novo no último minuto/)
+})
+const publicados = posts.context.publicaPostsLivres_()
+const memes = posts.sheets.get('MEMES').data
+check('Publicar prévias: os dois vão para a MEMES sem o "teste-", meme só com a 1ª charge, e o site é avisado', () => {
+  assert.equal(publicados, 2)
+  assert.deepEqual(memes.slice(1).map(r => r[3]).sort(), [meme.slug.replace('teste-', ''), noticia.slug.replace('teste-', '')].sort())
+  assert.equal(memes.find(r => r[3] === meme.slug.replace('teste-', ''))[6], 'https://site/api/pr-photo/charge1')
+  assert.ok(vm.runInContext('__pedidos', posts.context).includes('aviso'))
+  assert.equal(posts.context.publicaPostsLivres_(), 0)
 })
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
