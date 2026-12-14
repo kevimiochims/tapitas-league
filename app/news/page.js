@@ -6,7 +6,6 @@ import { Newspaper, Laugh, FileText, ChevronRight, SquarePen } from 'lucide-reac
 import NewsTicker from '../components/nfl/NewsTicker'
 import { BrandBackdrop, PageShell, PageBar, BarTab, CardShell, StatRow, Tag, Pager, usePager, LoadingState, Skeleton } from '../components/ui'
 import ReactMarkdown from 'react-markdown'
-import { NEWS_FORM_URL } from '../config/news'
 import { cachedNewsPosts, loadNewsPosts } from '../lib/newsPosts'
 import { mediaThumb } from '../lib/media'
 
@@ -85,11 +84,11 @@ export default function NewsPage() {
   const countFor = cat => cat === 'Todos' ? posts.length : posts.filter(p => p.category === cat).length
   const selectCategory = cat => setFilter(cat)
 
-  const publishButton = NEWS_FORM_URL && (
-    <a href={NEWS_FORM_URL} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 flex-shrink-0 items-center gap-1.5 rounded-full bg-[#D01F2D] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#B01A26]">
+  const publishButton = (
+    <Link href="/news/publicar" className="inline-flex h-8 flex-shrink-0 items-center gap-1.5 rounded-full bg-[#D01F2D] px-3 text-[12px] font-semibold text-white transition-colors hover:bg-[#B01A26]">
       <SquarePen className="h-3.5 w-3.5" />
       <span>Publicar</span>
-    </a>
+    </Link>
   )
 
   return (
@@ -184,17 +183,15 @@ export default function NewsPage() {
                   })}
                 </div>
               </CardShell>
-              {NEWS_FORM_URL && (
-                <section className="relative mb-2 overflow-hidden rounded-xl text-white">
-                  <BrandBackdrop />
-                  <div className="relative p-4 lg:p-5">
-                    <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#E8C766]">Newsroom</div>
-                    <h2 className="mt-1 text-[18px] font-bold leading-tight">Got a story?</h2>
-                    <p className="mt-1.5 text-[13px] leading-relaxed text-white/80">Memes, recaps and hot takes from the league. Send your post through the form. It shows up here after it&apos;s published.</p>
-                    <div className="mt-3">{publishButton}</div>
-                  </div>
-                </section>
-              )}
+              <section className="relative mb-2 overflow-hidden rounded-xl text-white">
+                <BrandBackdrop />
+                <div className="relative p-4 lg:p-5">
+                  <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#E8C766]">Newsroom</div>
+                  <h2 className="mt-1 text-[18px] font-bold leading-tight">Got a story?</h2>
+                  <p className="mt-1.5 text-[13px] leading-relaxed text-white/80">Tell the story and the AI writes the post and draws the cartoon. You see a preview before it goes live.</p>
+                  <div className="mt-3">{publishButton}</div>
+                </div>
+              </section>
             </aside>
           </div>
         </>
