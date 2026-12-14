@@ -191,7 +191,7 @@ function publicaTestesMeme() {
 // Geração
 // -----------------------------------------------------------------------------
 
-// livre (opcional, posts sob demanda do menu Tapitas): { assunto, imagem, slug }
+// livre (opcional, posts sob demanda do menu Tapitas e do site): { assunto, imagem, slug, tamanho }
 function geraMeme_(season, week, teste, livre) {
   const cfg = recapConfig_();
   Logger.log(`[MEME] ${teste ? 'TESTE ' : ''}${season} semana ${week}: montando o dossiê...`);
@@ -221,7 +221,11 @@ function geraMeme_(season, week, teste, livre) {
     `\n\n## MASCOTES (para a cena; copie a descrição em inglês)\n${mascotes}`,
   ].join('\n');
 
-  const { texto: resposta, modelo } = chamaGemini_(cfg, MEME_INSTRUCOES, texto, { reserva: typeof GEMINI_RESERVA_LONGA_MS === 'number' ? GEMINI_RESERVA_LONGA_MS : 0 });
+  // Tamanho escolhido no site (posts sob demanda); sem escolha, o de sempre
+  const instrucoes = livre && livre.tamanho
+    ? MEME_INSTRUCOES.replace('120 a 250 palavras', livre.tamanho) + `\nTAMANHO DO TEXTO: o campo "texto" deve ter ${livre.tamanho}.\n`
+    : MEME_INSTRUCOES;
+  const { texto: resposta, modelo } = chamaGemini_(cfg, instrucoes, texto, { reserva: typeof GEMINI_RESERVA_LONGA_MS === 'number' ? GEMINI_RESERVA_LONGA_MS : 0 });
   const meme = parseMeme_(resposta);
   if (!meme.titulo || (!meme.cena && !imagemPauta) || !meme.texto) throw new Error(`Resposta do Gemini fora do formato:\n${resposta.slice(0, 500)}`);
 

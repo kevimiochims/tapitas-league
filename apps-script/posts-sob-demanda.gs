@@ -28,6 +28,15 @@
 
 const NOTICIA_CATEGORIA = 'Notícia'
 
+// Tamanho do texto escolhido no site (em palavras). Sem escolha (menu da
+// planilha), fica o de sempre: meme de 120 a 250 e notícia de 250 a 600.
+const TAMANHOS_POST = { curto: [80, 150], medio: [200, 350], longo: [450, 700] }
+
+function faixaDeTamanho_(tamanho) {
+  const faixa = TAMANHOS_POST[tamanho]
+  return faixa ? `${faixa[0]} a ${faixa[1]} palavras` : ''
+}
+
 const NOTICIA_INSTRUCOES = `
 Você é o editor-chefe da Tapitas News, o jornal da Tapitas League, uma liga de
 fantasy football entre amigos que existe desde 2014. Escreva uma NOTÍCIA sobre o
@@ -42,7 +51,7 @@ TOM: jornal esportivo bem-humorado, com provocações leves entre amigos. A LORE
 (piadas internas) é o tempero, respeitando a época de cada item e os itens
 "Proibido".
 
-TAMANHO: de 250 a 600 palavras, em português do Brasil, em Markdown, com 1 a 3
+TAMANHO: {{TAMANHO}}, em português do Brasil, em Markdown, com 1 a 3
 intertítulos "## " se o texto pedir. Nunca use artigo antes do nome da
 franquia ("Peytao venceu", não "O Peytao venceu").
 
@@ -134,7 +143,7 @@ function processaPedidosDePost() {
   PropertiesService.getScriptProperties().setProperty(POSTS_ANDAMENTO_PROP, JSON.stringify(pedido))
   ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(7 * 60 * 1000).create()
   try {
-    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge, pedido.slug) : geraMemeLivre_(pedido.assunto, pedido.imagem, pedido.slug))
+    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge, pedido.slug, pedido.tamanho) : geraMemeLivre_(pedido.assunto, pedido.imagem, pedido.slug, pedido.tamanho))
     pedido.titulo = r && r.titulo
     avisaPostPronto_(pedido)
   } catch (e) {
@@ -235,10 +244,10 @@ function menuPublicarPrevias() {
 // -----------------------------------------------------------------------------
 // Geração
 // -----------------------------------------------------------------------------
-function geraMemeLivre_(assunto, imagem, slug) {
+function geraMemeLivre_(assunto, imagem, slug, tamanho) {
   const { season, week } = ultimaRodadaFechada_()
   if (!season) throw new Error('não achei nenhuma rodada fechada na GAME_FACTS_ALL')
-  return geraMeme_(season, week, true, { assunto, imagem, slug: slug || `teste-meme-livre-${carimboPost_()}` })
+  return geraMeme_(season, week, true, { assunto, imagem, slug: slug || `teste-meme-livre-${carimboPost_()}`, tamanho: faixaDeTamanho_(tamanho) })
 }
 
 // Pedido extra quando a notícia leva charge: a cena vem na mesma resposta
@@ -253,7 +262,7 @@ desenhista que não sabe nada de fantasy football:
     e nenhum objeto que costuma ter escrita (placas, cartazes, papéis, telas).
 `
 
-function geraNoticiaLivre_(assunto, imagem, charge, slugPedido) {
+function geraNoticiaLivre_(assunto, imagem, charge, slugPedido, tamanho) {
   const cfg = recapConfig_()
   const { season, week } = ultimaRodadaFechada_()
   const dossie = season ? buscaTexto_(`${cfg.site}/api/recap/context?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}&mode=week${cfg.token ? `&token=${encodeURIComponent(cfg.token)}` : ''}`) : ''
@@ -267,7 +276,7 @@ function geraNoticiaLivre_(assunto, imagem, charge, slugPedido) {
     season ? loreTexto_(cfg, times, season, week) : '',
     charge && !capa ? `\n## MASCOTES (para a cena da charge; copie a descrição em inglês)\n${Object.keys(MEME_MASCOTES).map(t => `- ${t}: ${MEME_MASCOTES[t]}`).join('\n')}` : '',
   ].join('\n')
-  const instrucoes = NOTICIA_INSTRUCOES + (charge && !capa ? NOTICIA_PEDIDO_CHARGE : '')
+  const instrucoes = NOTICIA_INSTRUCOES.replace('{{TAMANHO}}', `de ${faixaDeTamanho_(tamanho) || '250 a 600 palavras'}`) + (charge && !capa ? NOTICIA_PEDIDO_CHARGE : '')
   const { texto: resposta, modelo } = chamaGemini_(cfg, instrucoes, texto, { reserva: typeof GEMINI_RESERVA_LONGA_MS === 'number' ? GEMINI_RESERVA_LONGA_MS : 0 })
   const n = parseMateria_(resposta)
   const cena = ((n.corpo.match(/^\s*\**CENA:?\**:?\s*(.+)$/im) || [])[1] || '').trim()
@@ -432,7 +441,8 @@ function pedidoDoSite_(d) {
   limpaPedidosAntigos_()
   if (tipo === 'proprio') return postProprio_(d, id, nome, imagem)
   estadoPedido_(id, { estado: 'fila', tipo, nome, criado: Date.now() })
-  enfileiraPost_({ tipo, assunto, imagem, charge, id, nome, origem: 'site' })
+  const tamanho = TAMANHOS_POST[d.tamanho] ? d.tamanho : ''
+  enfileiraPost_({ tipo, assunto, imagem, charge, id, nome, tamanho, origem: 'site' })
   return { id }
 }
 
@@ -450,6 +460,9 @@ function statusDoPedido_(id) {
     if (!linha) { r.estado = 'descartado'; return r }
     r.imagens = String(linha.imageUrl || '').split('|').map(x => x.trim()).filter(Boolean)
     r.subtitulo = linha.subtitle || ''
+    r.conteudo = String(linha.content || '')
+    r.categoria = linha.category || ''
+    r.autor = st.tipo === 'proprio' ? st.nome || MATERIA_AUTOR : st.nome ? `${MATERIA_AUTOR} · pauta de ${st.nome}` : MATERIA_AUTOR
   }
   if (st.estado === 'publicado') r.link = st.link || ''
   return r
@@ -465,7 +478,7 @@ function linhaDoTeste_(slug) {
   const i = rows.findIndex(r => String(r[col('slug')] || '').trim() === slug)
   if (i < 0) return null
   const r = rows[i]
-  return { linha: i + 2, title: r[col('title')], subtitle: col('subtitle') >= 0 ? r[col('subtitle')] : '', imageUrl: r[col('imageUrl')] }
+  return { linha: i + 2, title: r[col('title')], subtitle: col('subtitle') >= 0 ? r[col('subtitle')] : '', imageUrl: r[col('imageUrl')], content: r[col('content')], category: col('category') >= 0 ? r[col('category')] : '' }
 }
 
 function publicaPedidoDoSite_(d) {

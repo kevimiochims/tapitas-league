@@ -44,6 +44,7 @@ export async function POST(request) {
     titulo: dados.titulo,
     subtitulo: dados.subtitulo,
     categoria: dados.categoria,
+    tamanho: dados.tamanho,
   }
   try {
     // O Apps Script responde com um redirecionamento; o fetch segue sozinho
