@@ -191,7 +191,8 @@ function publicaTestesMeme() {
 // Geração
 // -----------------------------------------------------------------------------
 
-function geraMeme_(season, week, teste) {
+// livre (opcional, posts sob demanda do menu Tapitas): { assunto, imagem, slug }
+function geraMeme_(season, week, teste, livre) {
   const cfg = recapConfig_();
   Logger.log(`[MEME] ${teste ? 'TESTE ' : ''}${season} semana ${week}: montando o dossiê...`);
   const base = `${cfg.site}/api/recap/context?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}&mode=week${cfg.token ? `&token=${encodeURIComponent(cfg.token)}` : ''}`;
@@ -201,14 +202,17 @@ function geraMeme_(season, week, teste) {
 
   // Pauta do editor (aba PAUTA da planilha da LORE): o assunto do meme e, se
   // tiver Imagem, a imagem pronta (não desenha a charge)
-  const pautaItens = typeof pautaItens_ === 'function' ? pautaItens_(cfg, 'meme', season, week, []) : [];
+  const pautaItens = livre
+    ? [{ instrucao: livre.assunto || '', imagem: livre.imagem || '', time: '' }].filter(r => r.instrucao || r.imagem)
+    : (typeof pautaItens_ === 'function' ? pautaItens_(cfg, 'meme', season, week, []) : []);
+  const slug = livre ? livre.slug : slugMeme_(season, week, teste);
   const imagemPauta = pautaItens.filter(r => r.imagem).map(r => imagemParaSite_(r.imagem, `pauta-meme-${season}-w${week}`)).find(Boolean) || '';
   const assunto = pautaItens.filter(r => r.instrucao).map(r => `- ${r.time ? `[${r.time}] ` : ''}${r.instrucao}`);
   if (pautaItens.length) Logger.log(`[MEME] Com pauta do editor${imagemPauta ? ' e imagem própria (sem charge desenhada)' : ''}.`);
 
   const mascotes = Object.keys(MEME_MASCOTES).map(t => `- ${t}: ${MEME_MASCOTES[t]}`).join('\n');
   const texto = [
-    `Faça o meme da rodada (${season}, semana ${week}).`,
+    livre ? `Faça um meme da Tapitas League sobre o ASSUNTO ESCOLHIDO PELO EDITOR (abaixo). O dossiê é da última rodada (${season}, semana ${week}): use como contexto e para os fatos, só se tiver a ver com o assunto.` : `Faça o meme da rodada (${season}, semana ${week}).`,
     '',
     dossie,
     loreTexto_(cfg, times, season, week),
@@ -238,7 +242,7 @@ function geraMeme_(season, week, teste) {
   gravaMateria_(teste ? MATERIA_ABA_TESTE : MATERIA_ABA, {
     title: meme.titulo,
     subtitle: meme.legenda,
-    slug: slugMeme_(season, week, teste),
+    slug,
     category: MEME_CATEGORIA,
     date: teste ? `'${Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd')}` : new Date(),
     // No teste vão as duas charges (carrossel na prévia); publicado, só a 1ª
@@ -248,11 +252,12 @@ function geraMeme_(season, week, teste) {
   }, teste);
   Logger.log(`[MEME] "${meme.titulo}" (${imagens.length} charge(s), modelo ${modelo}). Cena: ${meme.cena}`);
   if (teste) {
-    Logger.log(`[MEME] Prévia: ${cfg.site}/news/${slugMeme_(season, week, true)}`);
+    Logger.log(`[MEME] Prévia: ${cfg.site}/news/${slug}`);
   } else {
     if (typeof avisaSiteNovaNoticia_ === 'function') avisaSiteNovaNoticia_();
-    Logger.log(`[MEME] Publicado: ${cfg.site}/news/${slugMeme_(season, week, false)}`);
+    Logger.log(`[MEME] Publicado: ${cfg.site}/news/${slug}`);
   }
+  return { slug, titulo: meme.titulo, link: `${cfg.site}/news/${slug}` };
 }
 
 function parseMeme_(resposta) {
