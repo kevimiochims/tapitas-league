@@ -425,19 +425,24 @@ function aberturasAnteriores_(teste) {
     .map(r => `"${String(r[iT] || '').trim()}" — ${String(r[iC] || '').replace(/\s+/g, ' ').slice(0, 160)}…`);
 }
 
-// Última rodada com Power Ranking calculado (= rodada fechada)
+// Última rodada com Power Ranking calculado (= rodada fechada). Lê só as 3
+// colunas necessárias: ler a GAME_FACTS_ALL inteira (com os recaps) às vezes
+// faz o Google falhar ("O serviço Planilhas apresentou falha...")
 function ultimaRodadaFechada_() {
-  const values = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL').getDataRange().getValues();
-  const h = values[0].map(v => String(v).trim());
-  const iS = h.indexOf('Season'), iW = h.indexOf('Week'), iPR = h.indexOf('Power Ranking');
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL');
+  const n = sh.getLastRow() - 1;
+  if (n < 1) return { season: '', week: '', key: -1 };
+  const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(v => String(v).trim());
+  const coluna = nome => sh.getRange(2, h.indexOf(nome) + 1, n, 1).getValues().map(r => r[0]);
+  const seasons = coluna('Season'), weeks = coluna('Week'), prs = coluna('Power Ranking');
   let best = { season: '', week: '', key: -1 };
-  values.slice(1).forEach(r => {
-    if (!(Number(String(r[iPR]).replace(',', '.')) > 0)) return;
-    const nums = String(r[iW]).match(/\d+/g) || [];
+  for (let i = 0; i < n; i++) {
+    if (!(Number(String(prs[i]).replace(',', '.')) > 0)) continue;
+    const nums = String(weeks[i]).match(/\d+/g) || [];
     const w = nums.length ? Math.max.apply(null, nums.map(Number)) : 0;
-    const key = Number(r[iS]) * 100 + w;
-    if (key > best.key) best = { season: String(r[iS]), week: String(r[iW]), key };
-  });
+    const key = Number(seasons[i]) * 100 + w;
+    if (key > best.key) best = { season: String(seasons[i]), week: String(weeks[i]), key };
+  }
   return best;
 }
 
