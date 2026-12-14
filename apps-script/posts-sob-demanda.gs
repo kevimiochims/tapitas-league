@@ -129,7 +129,8 @@ function processaPedidosDePost() {
   // Por isso o pedido fica anotado como "em andamento" e um gatilho de
   // conferência, 7 min depois, manda o e-mail se esta execução não mandou.
   pedido.inicio = Date.now()
-  pedido.slug = `teste-${pedido.tipo === 'noticia' ? 'noticia' : 'meme-livre'}-${carimboPost_()}`
+  pedido.slug = `teste-${pedido.tipo === 'noticia' ? 'noticia' : 'meme-livre'}-${carimboPost_()}${pedido.id ? `-${pedido.id}` : ''}`
+  estadoPedido_(pedido.id, { estado: 'gerando', slug: pedido.slug })
   PropertiesService.getScriptProperties().setProperty(POSTS_ANDAMENTO_PROP, JSON.stringify(pedido))
   ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(7 * 60 * 1000).create()
   try {
@@ -156,6 +157,8 @@ function linkDoPost_(pedido) {
 
 function avisaPostPronto_(pedido) {
   PropertiesService.getScriptProperties().deleteProperty(POSTS_ANDAMENTO_PROP)
+  estadoPedido_(pedido.id, { estado: 'pronto', titulo: pedido.titulo || '' })
+  if (pedido.origem === 'site') return // o site mostra a prévia na hora
   const titulo = pedido.titulo || ''
   MailApp.sendEmail(Session.getEffectiveUser().getEmail(), `Tapitas: ${pedido.tipo === 'noticia' ? 'notícia pronta' : 'meme pronto'} para ver`,
     `${titulo ? `"${titulo}"\n\n` : ''}Prévia: ${linkDoPost_(pedido)}\n\nGostou: na planilha, menu Tapitas → Publicar prévias.\nNão gostou: apague a linha na aba MATERIAS_TESTE.\nCom charge, vão duas versões e é publicada a 1ª: para usar a 2ª, apague a 1ª da célula imageUrl (o que vem antes do |).`)
@@ -163,6 +166,8 @@ function avisaPostPronto_(pedido) {
 
 function avisaPostFalhou_(pedido, erro) {
   PropertiesService.getScriptProperties().deleteProperty(POSTS_ANDAMENTO_PROP)
+  estadoPedido_(pedido.id, { estado: 'erro', erro: String(erro).slice(0, 500) })
+  if (pedido.origem === 'site') return
   MailApp.sendEmail(Session.getEffectiveUser().getEmail(), `Tapitas: não consegui gerar ${nomeDoPost_(pedido)}`,
     `Assunto pedido: ${pedido.assunto || '(a IA escolhe)'}\n\nErro: ${erro}\n\nSe for falta de cota do Gemini ou da Cloudflare, ou uma falha do Google Planilhas, peça de novo em alguns minutos pelo menu Tapitas. O detalhe fica em Execuções, no Apps Script.`)
 }
@@ -296,8 +301,9 @@ function geraNoticiaLivre_(assunto, imagem, charge, slugPedido) {
   return { slug, titulo: n.titulo, link: `${cfg.site}/news/${slug}` }
 }
 
-// Publica as prévias de meme e notícia sob demanda (a data é a de hoje)
-function publicaPostsLivres_() {
+// Publica as prévias de meme e notícia sob demanda (a data é a de hoje).
+// filtro (opcional, pedido do site): { slug, imagem (nº da charge escolhida, 0 ou 1), autor }
+function publicaPostsLivres_(filtro) {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MATERIA_ABA_TESTE)
   if (!sh || sh.getLastRow() < 2) return 0
   const [h, ...rows] = sh.getDataRange().getValues()
@@ -308,6 +314,7 @@ function publicaPostsLivres_() {
   rows.forEach(r => {
     const teste = String(r[col('slug')] || '').trim()
     if (!/^teste-(meme-livre|noticia)-/.test(teste)) return
+    if (filtro && teste !== filtro.slug) return
     const slug = teste.replace(/^teste-/, '')
     if (publicadas.has(slug)) return
     gravaMateria_(MATERIA_ABA, {
@@ -316,12 +323,172 @@ function publicaPostsLivres_() {
       slug,
       category: String(r[col('category')] || '') || NOTICIA_CATEGORIA,
       date: new Date(),
-      imageUrl: imagemColadaParaSite_(String(r[col('imageUrl')] || '').split('|')[0], slug),
+      imageUrl: imagemColadaParaSite_(escolheImagem_(String(r[col('imageUrl')] || ''), filtro && filtro.imagem), slug),
       content: typeof midiasDoTextoParaSite_ === 'function' ? midiasDoTextoParaSite_(String(r[col('content')] || ''), slug) : String(r[col('content')] || ''),
-      author: col('author') >= 0 ? String(r[col('author')] || '') || MATERIA_AUTOR : MATERIA_AUTOR,
+      author: (filtro && filtro.autor) || (col('author') >= 0 ? String(r[col('author')] || '') || MATERIA_AUTOR : MATERIA_AUTOR),
     }, false)
     n++
   })
   if (n && typeof avisaSiteNovaNoticia_ === 'function') avisaSiteNovaNoticia_()
   return n
+}
+
+function escolheImagem_(celula, indice) {
+  const imagens = String(celula || '').split('|').map(x => x.trim()).filter(Boolean)
+  return imagens[Math.min(Math.max(Number(indice) || 0, 0), Math.max(imagens.length - 1, 0))] || ''
+}
+
+// =============================================================================
+// GERADOR NO SITE (tapitasleague.vercel.app/news/publicar)
+// -----------------------------------------------------------------------------
+// O site manda os pedidos para cá (doPost, App da Web) com um token que só o
+// site e este script conhecem. Faz o mesmo que o menu Tapitas: anota o pedido
+// na fila, gera a prévia e o site mostra o resultado (sem e-mail). Quem pede
+// escolhe a charge e publica ou descarta pelo próprio site.
+//
+// COMO LIGAR (uma vez só):
+//   1. Rode criaTokenDoSite() e copie o token que aparece no log.
+//   2. Implantar → Gerenciar implantações. Se já houver um "App da Web", edite
+//      (lápis) e escolha Versão: Nova versão. Se não houver: Nova implantação →
+//      App da Web, Executar como: Eu, Quem pode acessar: Qualquer pessoa.
+//      Copie a URL do App da Web (termina em /exec).
+//   3. Na Vercel (Settings → Environment Variables) crie POSTS_SCRIPT_URL (a
+//      URL), POSTS_TOKEN (o token) e POSTS_SENHA (a senha que a galera da liga
+//      digita no site para publicar). Depois, Redeploy.
+// Sempre que mudar este arquivo, repita só o passo 2 (Nova versão).
+// =============================================================================
+
+const POSTS_PEDIDO_PREFIXO = 'POST_PEDIDO_'
+
+function criaTokenDoSite() {
+  const props = PropertiesService.getScriptProperties()
+  let token = props.getProperty('POSTS_TOKEN')
+  if (!token) {
+    token = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '')
+    props.setProperty('POSTS_TOKEN', token)
+  }
+  Logger.log(`Token do site (cole em POSTS_TOKEN na Vercel; não mande para ninguém): ${token}`)
+}
+
+// Situação de um pedido do site (fila → gerando → pronto/erro → publicado/descartado)
+function estadoPedido_(id, mudancas) {
+  if (!id) return null
+  const props = PropertiesService.getScriptProperties()
+  const chave = POSTS_PEDIDO_PREFIXO + id
+  let atual = {}
+  try { atual = JSON.parse(props.getProperty(chave) || '{}') } catch (e) { atual = {} }
+  if (!mudancas) return props.getProperty(chave) ? atual : null
+  const novo = Object.assign(atual, mudancas, { atualizado: Date.now() })
+  props.setProperty(chave, JSON.stringify(novo))
+  return novo
+}
+
+// Apaga as situações de pedidos com mais de 3 dias
+function limpaPedidosAntigos_() {
+  const props = PropertiesService.getScriptProperties()
+  const todas = props.getProperties()
+  Object.keys(todas).filter(k => k.indexOf(POSTS_PEDIDO_PREFIXO) === 0).forEach(k => {
+    try { if (Date.now() - (JSON.parse(todas[k]).atualizado || 0) > 3 * 24 * 3600 * 1000) props.deleteProperty(k) } catch (e) { props.deleteProperty(k) }
+  })
+}
+
+function respostaJson_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON)
+}
+
+function doPost(e) {
+  let dados = {}
+  try { dados = JSON.parse(e && e.postData && e.postData.contents || '{}') } catch (err) { return respostaJson_({ erro: 'pedido inválido' }) }
+  const token = PropertiesService.getScriptProperties().getProperty('POSTS_TOKEN')
+  if (!token || dados.token !== token) return respostaJson_({ erro: 'não autorizado' })
+  try {
+    if (dados.acao === 'pedir') return respostaJson_(pedidoDoSite_(dados))
+    if (dados.acao === 'status') return respostaJson_(statusDoPedido_(dados.id))
+    if (dados.acao === 'publicar') return respostaJson_(publicaPedidoDoSite_(dados))
+    if (dados.acao === 'descartar') return respostaJson_(descartaPedidoDoSite_(dados.id))
+    return respostaJson_({ erro: 'ação desconhecida' })
+  } catch (err) {
+    Logger.log(`[SITE] ${dados.acao}: ${err && err.stack || err}`)
+    return respostaJson_({ erro: String(err && err.message || err) })
+  }
+}
+
+function pedidoDoSite_(d) {
+  const tipo = d.tipo === 'noticia' ? 'noticia' : 'meme'
+  const assunto = String(d.assunto || '').trim().slice(0, 6000)
+  if (tipo === 'noticia' && !assunto) throw new Error('escreva o assunto da notícia')
+  let imagem = String(d.imagem || '').trim().slice(0, 1000)
+  if (imagem && !/^https?:\/\//i.test(imagem)) throw new Error('o link da imagem precisa começar com http')
+  if (d.arquivo && d.arquivo.base64) {
+    const tipoArquivo = String(d.arquivo.tipo || 'image/jpeg')
+    if (!/^image\//.test(tipoArquivo)) throw new Error('mande só imagem (foto ou GIF)')
+    const site = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || '').replace(/\/+$/, '')
+    const blob = Utilities.newBlob(Utilities.base64Decode(d.arquivo.base64), tipoArquivo, `site-${carimboPost_()}-${String(d.arquivo.nome || 'foto').replace(/[^\w.-]+/g, '_').slice(0, 60)}`)
+    imagem = salvaImagemMeme_(blob, site)
+  }
+  const charge = !imagem && (tipo === 'meme' || !!d.charge)
+  const id = Utilities.getUuid().replace(/-/g, '').slice(0, 8)
+  const nome = String(d.nome || '').trim().slice(0, 40)
+  limpaPedidosAntigos_()
+  estadoPedido_(id, { estado: 'fila', tipo, nome, criado: Date.now() })
+  enfileiraPost_({ tipo, assunto, imagem, charge, id, nome, origem: 'site' })
+  return { id }
+}
+
+function statusDoPedido_(id) {
+  const st = estadoPedido_(String(id || ''))
+  if (!st) return { erro: 'pedido não encontrado' }
+  const r = { estado: st.estado, tipo: st.tipo, titulo: st.titulo || '', erro: st.erro || '', slug: st.slug || '' }
+  if (st.estado === 'fila') {
+    const fila = filaPosts_()
+    r.posicao = fila.findIndex(p => p.id === id) + 1
+    if (PropertiesService.getScriptProperties().getProperty(POSTS_ANDAMENTO_PROP)) r.posicao++
+  }
+  if (st.estado === 'pronto') {
+    const linha = linhaDoTeste_(st.slug)
+    if (!linha) { r.estado = 'descartado'; return r }
+    r.imagens = String(linha.imageUrl || '').split('|').map(x => x.trim()).filter(Boolean)
+    r.subtitulo = linha.subtitle || ''
+  }
+  if (st.estado === 'publicado') r.link = st.link || ''
+  return r
+}
+
+// A linha de uma prévia na MATERIAS_TESTE (só as colunas do post)
+function linhaDoTeste_(slug) {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MATERIA_ABA_TESTE)
+  if (!sh || sh.getLastRow() < 2 || !slug) return null
+  const [h, ...rows] = sh.getDataRange().getValues()
+  const head = h.map(x => semAcento_(String(x).trim()))
+  const col = k => head.findIndex(x => MATERIA_COLUNAS[k].map(semAcento_).includes(x))
+  const i = rows.findIndex(r => String(r[col('slug')] || '').trim() === slug)
+  if (i < 0) return null
+  const r = rows[i]
+  return { linha: i + 2, title: r[col('title')], subtitle: col('subtitle') >= 0 ? r[col('subtitle')] : '', imageUrl: r[col('imageUrl')] }
+}
+
+function publicaPedidoDoSite_(d) {
+  const st = estadoPedido_(String(d.id || ''))
+  if (!st) throw new Error('pedido não encontrado')
+  if (st.estado === 'publicado') return { estado: 'publicado', link: st.link }
+  if (st.estado !== 'pronto') throw new Error('a prévia ainda não está pronta')
+  const autor = st.nome ? `${MATERIA_AUTOR} · pauta de ${st.nome}` : ''
+  const n = comNovaTentativa_(() => publicaPostsLivres_({ slug: st.slug, imagem: d.imagem, autor }))
+  if (!n) throw new Error('não achei a prévia na MATERIAS_TESTE (já foi publicada ou apagada?)')
+  const site = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || '').replace(/\/+$/, '')
+  const link = `${site}/news/${st.slug.replace(/^teste-/, '')}`
+  estadoPedido_(d.id, { estado: 'publicado', link })
+  return { estado: 'publicado', link }
+}
+
+function descartaPedidoDoSite_(id) {
+  const st = estadoPedido_(String(id || ''))
+  if (!st) throw new Error('pedido não encontrado')
+  if (st.estado === 'publicado') throw new Error('já foi publicado: para tirar do site, apague a linha na aba MEMES')
+  if (st.estado === 'gerando') throw new Error('está sendo gerado agora: espere terminar para descartar')
+  const linha = st.slug ? linhaDoTeste_(st.slug) : null
+  if (linha) SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MATERIA_ABA_TESTE).deleteRow(linha.linha)
+  if (st.estado === 'fila') salvaFilaPosts_(filaPosts_().filter(p => p.id !== id))
+  estadoPedido_(id, { estado: 'descartado' })
+  return { estado: 'descartado' }
 }
