@@ -4,5 +4,6 @@
       "data": false,
       "claude/**": false
     }
-  }
+  },
+  "ignoreCommand": "git diff --quiet HEAD^ HEAD -- . ':(exclude)apps-script' ':(exclude)scripts' ':(exclude)docs' ':(exclude)*.md'"
 }
