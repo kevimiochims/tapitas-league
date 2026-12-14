@@ -11,13 +11,13 @@
 //                             quiser, o link de uma foto de capa.
 //   - Publicar prévias      → publica na Tapitas News as prévias de meme e
 //                             notícia que estão na aba MATERIAS_TESTE.
-// Cada pedido vira uma PRÉVIA (aba MATERIAS_TESTE) e aparece uma janela com o
-// link. Gostou: menu Tapitas → Publicar prévias. Não gostou: apague a linha
+// Cada pedido vira uma PRÉVIA (aba MATERIAS_TESTE). O menu só anota o pedido;
+// a geração roda sozinha logo depois e o link chega por e-mail. Gostou: menu Tapitas → Publicar prévias. Não gostou: apague a linha
 // na MATERIAS_TESTE (e gere de novo, se quiser). No meme vão duas charges: para
 // publicar a 2ª, apague a 1ª da célula imageUrl (o que vem antes do |).
 //
-// Leva de 30 s a 2 min (o Gemini escreve; a Cloudflare desenha a charge). Se o
-// Gemini estiver sem cota, a janela avisa: tente mais tarde.
+// Leva de 2 a 6 min (o Gemini escreve; a Cloudflare desenha a charge). Se der
+// erro (cota do Gemini, por exemplo), o e-mail avisa: peça de novo mais tarde.
 // Os memes e matérias automáticos da rodada continuam iguais.
 //
 // Usa funções do recaps-ia.gs, materia-semanal.gs e meme-semanal.gs (mesmo
@@ -71,14 +71,69 @@ function pergunta_(titulo, texto) {
   return r.getSelectedButton() === ui.Button.OK ? String(r.getResponseText() || '').trim() : null
 }
 
-function mostraLink_(titulo, texto, link) {
-  const html = HtmlService.createHtmlOutput(
-    `<div style="font-family:Arial,sans-serif;font-size:14px;line-height:1.5">
-      <p>${texto}</p>
-      <p><a href="${link}" target="_blank" style="font-weight:bold">Abrir a prévia</a></p>
-      <p style="color:#666">Para publicar: menu Tapitas → Publicar prévias. Para descartar: apague a linha na aba MATERIAS_TESTE.</p>
-    </div>`).setWidth(420).setHeight(200)
-  SpreadsheetApp.getUi().showModalDialog(html, titulo)
+// -----------------------------------------------------------------------------
+// Fila: o menu só anota o pedido e volta na hora; a geração roda logo depois,
+// sozinha (gatilho de 1 vez), e o link chega por e-mail. Assim a planilha não
+// fica presa esperando o Gemini (o que estourava o tempo máximo do Google) e
+// não depende de janela HTML (que falha com mais de uma conta Google logada).
+// -----------------------------------------------------------------------------
+const POSTS_FILA_PROP = 'POSTS_SOB_DEMANDA_FILA'
+const POSTS_FILA_HANDLER = 'processaPedidosDePost'
+
+function filaPosts_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(POSTS_FILA_PROP) || '[]') } catch (e) { return [] }
+}
+
+function salvaFilaPosts_(fila) {
+  const props = PropertiesService.getScriptProperties()
+  if (fila.length) props.setProperty(POSTS_FILA_PROP, JSON.stringify(fila))
+  else props.deleteProperty(POSTS_FILA_PROP)
+}
+
+function agendaFilaPosts_() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === POSTS_FILA_HANDLER).forEach(t => ScriptApp.deleteTrigger(t))
+  ScriptApp.newTrigger(POSTS_FILA_HANDLER).timeBased().after(60 * 1000).create()
+}
+
+function enfileiraPost_(pedido) {
+  const lock = LockService.getScriptLock()
+  lock.waitLock(20000)
+  try {
+    const fila = filaPosts_()
+    fila.push(Object.assign({ pedidoEm: new Date().toISOString() }, pedido))
+    salvaFilaPosts_(fila)
+    agendaFilaPosts_()
+  } finally {
+    lock.releaseLock()
+  }
+}
+
+// Roda pelo gatilho: gera um pedido por vez e manda o link por e-mail
+function processaPedidosDePost() {
+  const lock = LockService.getScriptLock()
+  if (!lock.tryLock(1000)) { agendaFilaPosts_(); return }
+  let pedido
+  try {
+    ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === POSTS_FILA_HANDLER).forEach(t => ScriptApp.deleteTrigger(t))
+    const fila = filaPosts_()
+    pedido = fila.shift()
+    salvaFilaPosts_(fila)
+    if (fila.length) agendaFilaPosts_()
+  } finally {
+    lock.releaseLock()
+  }
+  if (!pedido) return
+  const tipo = pedido.tipo === 'noticia' ? 'a notícia' : 'o meme'
+  const email = Session.getEffectiveUser().getEmail()
+  try {
+    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem) : geraMemeLivre_(pedido.assunto, pedido.imagem))
+    MailApp.sendEmail(email, `Tapitas: ${pedido.tipo === 'noticia' ? 'notícia pronta' : 'meme pronto'} para ver`,
+      `"${r.titulo}"\n\nPrévia: ${r.link}\n\nGostou: na planilha, menu Tapitas → Publicar prévias.\nNão gostou: apague a linha na aba MATERIAS_TESTE.`)
+  } catch (e) {
+    Logger.log(`[POST] Não consegui gerar ${tipo}: ${e && e.stack || e}`)
+    MailApp.sendEmail(email, `Tapitas: não consegui gerar ${tipo}`,
+      `Assunto pedido: ${pedido.assunto || '(a IA escolhe)'}\n\nErro: ${e && e.message || e}\n\nSe for falta de cota do Gemini ou da Cloudflare, ou uma falha do Google Planilhas, peça de novo em alguns minutos pelo menu Tapitas. O detalhe fica em Execuções, no Apps Script.`)
+  }
 }
 
 // Falha temporária do Google ao acessar a planilha: tenta de novo uma vez
@@ -94,17 +149,15 @@ function comNovaTentativa_(fn) {
   }
 }
 
+const POSTS_AVISO_FILA = 'Pedido anotado! Fica pronto em 2 a 6 minutos e o link chega no seu e-mail (a prévia também aparece na aba MATERIAS_TESTE). Pode fechar esta janela e continuar usando a planilha.'
+
 function menuGerarMeme() {
   const assunto = pergunta_('Gerar meme', 'Sobre o que é o meme? Conte a piada ou o que aconteceu.\n(Em branco: a IA escolhe a história mais engraçada da última rodada.)')
   if (assunto === null) return
   const imagem = pergunta_('Gerar meme', 'Link de uma imagem sua (Drive ou internet), se quiser usar no lugar da charge.\n(Em branco: a IA desenha a charge.)')
   if (imagem === null) return
-  try {
-    const r = comNovaTentativa_(() => geraMemeLivre_(assunto, imagem))
-    mostraLink_('Meme pronto', `"${r.titulo}"`, r.link)
-  } catch (e) {
-    SpreadsheetApp.getUi().alert(`Não consegui gerar o meme agora: ${e.message}\n\nSe for falta de cota do Gemini ou da Cloudflare, ou uma falha do Google Planilhas, tente de novo em alguns minutos. O detalhe fica em Execuções, no Apps Script.`)
-  }
+  enfileiraPost_({ tipo: 'meme', assunto, imagem })
+  SpreadsheetApp.getUi().alert(POSTS_AVISO_FILA)
 }
 
 function menuGerarNoticia() {
@@ -112,12 +165,8 @@ function menuGerarNoticia() {
   if (!assunto) return
   const imagem = pergunta_('Gerar notícia', 'Link de uma foto para a capa (Drive ou internet), se quiser.\n(Em branco: sem foto de capa.)')
   if (imagem === null) return
-  try {
-    const r = comNovaTentativa_(() => geraNoticiaLivre_(assunto, imagem))
-    mostraLink_('Notícia pronta', `"${r.titulo}"`, r.link)
-  } catch (e) {
-    SpreadsheetApp.getUi().alert(`Não consegui gerar a notícia agora: ${e.message}\n\nSe for falta de cota do Gemini ou uma falha do Google Planilhas, tente de novo em alguns minutos. O detalhe fica em Execuções, no Apps Script.`)
-  }
+  enfileiraPost_({ tipo: 'noticia', assunto, imagem })
+  SpreadsheetApp.getUi().alert(POSTS_AVISO_FILA)
 }
 
 function menuPublicarPrevias() {
