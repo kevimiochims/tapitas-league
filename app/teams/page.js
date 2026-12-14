@@ -1125,8 +1125,12 @@ export default function TeamsPage() {
     })
     // Only completed seasons (have Standing data) for best/worst
     const completedTeamH = teamH.filter(r => parseNumber(r?.Standing) > 0)
-    const bestSeason = [...completedTeamH].sort((a, b) => parseNumber(b.RS_W) - parseNumber(a.RS_W))[0]
-    const worstSeason = [...completedTeamH].sort((a, b) => parseNumber(a.RS_W) - parseNumber(b.RS_W))[0]
+    // Melhor/pior campanha: aproveitamento (temporadas com nº de jogos
+    // diferente), depois vitórias; no empate, desempata pelos pontos feitos
+    const aproveitamento = r => { const w = parseNumber(r.RS_W), l = parseNumber(r.RS_L); return w + l > 0 ? w / (w + l) : 0 }
+    const porCampanha = (a, b) => aproveitamento(b) - aproveitamento(a) || parseNumber(b.RS_W) - parseNumber(a.RS_W) || parseNumber(b.RS_PF) - parseNumber(a.RS_PF)
+    const bestSeason = [...completedTeamH].sort(porCampanha)[0]
+    const worstSeason = [...completedTeamH].sort((a, b) => porCampanha(b, a))[0]
     const winPct = String(selected?.['W%'] || '').trim()
     const poWinPct = String(selected?.['PO_W%'] || '').trim()
     const games200 = getTeam200Games(selected.team)

@@ -156,8 +156,12 @@ export default function SummaryDrawer({ open, onClose, allSeasons }) {
         String(r?.Champion || '').toUpperCase() !== 'TRUE'
       )
 
+      // Campanha: mais vitórias, depois menos derrotas; no empate, desempata
+      // pelos pontos feitos (quem fez menos fica atrás, como na classificação)
       const sortedByWins = [...rawSeasonTeams].sort((a, b) =>
-        parseNumber(b?.RS_W) - parseNumber(a?.RS_W)
+        parseNumber(b?.RS_W) - parseNumber(a?.RS_W) ||
+        parseNumber(a?.RS_L) - parseNumber(b?.RS_L) ||
+        parseNumber(b?.RS_PF) - parseNumber(a?.RS_PF)
       )
 
       const bestRecord = sortedByWins[0]
