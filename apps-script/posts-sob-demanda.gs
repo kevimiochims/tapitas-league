@@ -125,17 +125,59 @@ function processaPedidosDePost() {
     lock.releaseLock()
   }
   if (!pedido) return
-  const tipo = pedido.tipo === 'noticia' ? 'a notícia' : 'o meme'
-  const email = Session.getEffectiveUser().getEmail()
+  // O Google corta a execução em 6 min sem aviso (o Gemini às vezes leva 3).
+  // Por isso o pedido fica anotado como "em andamento" e um gatilho de
+  // conferência, 7 min depois, manda o e-mail se esta execução não mandou.
+  pedido.inicio = Date.now()
+  pedido.slug = `teste-${pedido.tipo === 'noticia' ? 'noticia' : 'meme-livre'}-${carimboPost_()}`
+  PropertiesService.getScriptProperties().setProperty(POSTS_ANDAMENTO_PROP, JSON.stringify(pedido))
+  ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(7 * 60 * 1000).create()
   try {
-    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge) : geraMemeLivre_(pedido.assunto, pedido.imagem))
-    MailApp.sendEmail(email, `Tapitas: ${pedido.tipo === 'noticia' ? 'notícia pronta' : 'meme pronto'} para ver`,
-      `"${r.titulo}"\n\nPrévia: ${r.link}\n\nGostou: na planilha, menu Tapitas → Publicar prévias.\nNão gostou: apague a linha na aba MATERIAS_TESTE.\nCom charge, vão duas versões e é publicada a 1ª: para usar a 2ª, apague a 1ª da célula imageUrl (o que vem antes do |).`)
+    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge, pedido.slug) : geraMemeLivre_(pedido.assunto, pedido.imagem, pedido.slug))
+    pedido.titulo = r && r.titulo
+    avisaPostPronto_(pedido)
   } catch (e) {
-    Logger.log(`[POST] Não consegui gerar ${tipo}: ${e && e.stack || e}`)
-    MailApp.sendEmail(email, `Tapitas: não consegui gerar ${tipo}`,
-      `Assunto pedido: ${pedido.assunto || '(a IA escolhe)'}\n\nErro: ${e && e.message || e}\n\nSe for falta de cota do Gemini ou da Cloudflare, ou uma falha do Google Planilhas, peça de novo em alguns minutos pelo menu Tapitas. O detalhe fica em Execuções, no Apps Script.`)
+    Logger.log(`[POST] Não consegui gerar ${nomeDoPost_(pedido)}: ${e && e.stack || e}`)
+    avisaPostFalhou_(pedido, e && e.message || String(e))
   }
+}
+
+const POSTS_ANDAMENTO_PROP = 'POSTS_SOB_DEMANDA_ANDAMENTO'
+const POSTS_CONFERE_HANDLER = 'conferePedidoDePost'
+
+function nomeDoPost_(pedido) {
+  return pedido.tipo === 'noticia' ? 'a notícia' : 'o meme'
+}
+
+function linkDoPost_(pedido) {
+  const site = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || '').replace(/\/+$/, '')
+  return `${site}/news/${pedido.slug}`
+}
+
+function avisaPostPronto_(pedido) {
+  PropertiesService.getScriptProperties().deleteProperty(POSTS_ANDAMENTO_PROP)
+  const titulo = pedido.titulo || ''
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), `Tapitas: ${pedido.tipo === 'noticia' ? 'notícia pronta' : 'meme pronto'} para ver`,
+    `${titulo ? `"${titulo}"\n\n` : ''}Prévia: ${linkDoPost_(pedido)}\n\nGostou: na planilha, menu Tapitas → Publicar prévias.\nNão gostou: apague a linha na aba MATERIAS_TESTE.\nCom charge, vão duas versões e é publicada a 1ª: para usar a 2ª, apague a 1ª da célula imageUrl (o que vem antes do |).`)
+}
+
+function avisaPostFalhou_(pedido, erro) {
+  PropertiesService.getScriptProperties().deleteProperty(POSTS_ANDAMENTO_PROP)
+  MailApp.sendEmail(Session.getEffectiveUser().getEmail(), `Tapitas: não consegui gerar ${nomeDoPost_(pedido)}`,
+    `Assunto pedido: ${pedido.assunto || '(a IA escolhe)'}\n\nErro: ${erro}\n\nSe for falta de cota do Gemini ou da Cloudflare, ou uma falha do Google Planilhas, peça de novo em alguns minutos pelo menu Tapitas. O detalhe fica em Execuções, no Apps Script.`)
+}
+
+// Gatilho de conferência: se a geração foi cortada pelo Google antes do e-mail
+function conferePedidoDePost() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === POSTS_CONFERE_HANDLER).forEach(t => ScriptApp.deleteTrigger(t))
+  const salvo = PropertiesService.getScriptProperties().getProperty(POSTS_ANDAMENTO_PROP)
+  if (!salvo) return
+  const pedido = JSON.parse(salvo)
+  // Outro pedido da fila ainda está rodando: confere de novo quando ele estourar o limite
+  const falta = (pedido.inicio || 0) + 6.5 * 60 * 1000 - Date.now()
+  if (falta > 0) { ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(Math.max(60 * 1000, falta)).create(); return }
+  if (slugsDaAba_(MATERIA_ABA_TESTE).has(pedido.slug)) avisaPostPronto_(pedido)
+  else avisaPostFalhou_(pedido, 'o Google cortou a execução por tempo (passou de 6 minutos; o Gemini ou a Cloudflare demoraram demais)')
 }
 
 // Falha temporária do Google ao acessar a planilha: tenta de novo uma vez
@@ -188,10 +230,10 @@ function menuPublicarPrevias() {
 // -----------------------------------------------------------------------------
 // Geração
 // -----------------------------------------------------------------------------
-function geraMemeLivre_(assunto, imagem) {
+function geraMemeLivre_(assunto, imagem, slug) {
   const { season, week } = ultimaRodadaFechada_()
   if (!season) throw new Error('não achei nenhuma rodada fechada na GAME_FACTS_ALL')
-  return geraMeme_(season, week, true, { assunto, imagem, slug: `teste-meme-livre-${carimboPost_()}` })
+  return geraMeme_(season, week, true, { assunto, imagem, slug: slug || `teste-meme-livre-${carimboPost_()}` })
 }
 
 // Pedido extra quando a notícia leva charge: a cena vem na mesma resposta
@@ -206,12 +248,12 @@ desenhista que não sabe nada de fantasy football:
     e nenhum objeto que costuma ter escrita (placas, cartazes, papéis, telas).
 `
 
-function geraNoticiaLivre_(assunto, imagem, charge) {
+function geraNoticiaLivre_(assunto, imagem, charge, slugPedido) {
   const cfg = recapConfig_()
   const { season, week } = ultimaRodadaFechada_()
   const dossie = season ? buscaTexto_(`${cfg.site}/api/recap/context?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}&mode=week${cfg.token ? `&token=${encodeURIComponent(cfg.token)}` : ''}`) : ''
   const times = Object.keys(SLEEPER_TEAM_MAP_2026).map(k => SLEEPER_TEAM_MAP_2026[k])
-  const slug = `teste-noticia-${carimboPost_()}`
+  const slug = slugPedido || `teste-noticia-${carimboPost_()}`
   const capa = imagem ? imagemParaSite_(imagem, slug) : ''
   const texto = [
     `## ASSUNTO ESCOLHIDO PELO EDITOR (OBRIGATÓRIO; o que o editor afirma é verdade)\n${assunto}`,
