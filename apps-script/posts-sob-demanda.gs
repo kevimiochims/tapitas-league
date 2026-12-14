@@ -7,13 +7,15 @@
 //                             quiser, cola o link de uma imagem sua (Drive ou
 //                             internet; sem link, a IA desenha a charge).
 //   - Gerar notícia agora…  → você escreve o assunto e o que aconteceu (o que
-//                             você escrever é tratado como verdade), e, se
-//                             quiser, o link de uma foto de capa.
+//                             você escrever é tratado como verdade) e escolhe
+//                             a capa: o link de uma foto sua, CHARGE para a IA
+//                             desenhar uma charge da notícia, ou em branco
+//                             (sem capa).
 //   - Publicar prévias      → publica na Tapitas News as prévias de meme e
 //                             notícia que estão na aba MATERIAS_TESTE.
 // Cada pedido vira uma PRÉVIA (aba MATERIAS_TESTE). O menu só anota o pedido;
 // a geração roda sozinha logo depois e o link chega por e-mail. Gostou: menu Tapitas → Publicar prévias. Não gostou: apague a linha
-// na MATERIAS_TESTE (e gere de novo, se quiser). No meme vão duas charges: para
+// na MATERIAS_TESTE (e gere de novo, se quiser). Com charge (meme ou notícia), vão duas versões: para
 // publicar a 2ª, apague a 1ª da célula imageUrl (o que vem antes do |).
 //
 // Leva de 2 a 6 min (o Gemini escreve; a Cloudflare desenha a charge). Se der
@@ -126,9 +128,9 @@ function processaPedidosDePost() {
   const tipo = pedido.tipo === 'noticia' ? 'a notícia' : 'o meme'
   const email = Session.getEffectiveUser().getEmail()
   try {
-    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem) : geraMemeLivre_(pedido.assunto, pedido.imagem))
+    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge) : geraMemeLivre_(pedido.assunto, pedido.imagem))
     MailApp.sendEmail(email, `Tapitas: ${pedido.tipo === 'noticia' ? 'notícia pronta' : 'meme pronto'} para ver`,
-      `"${r.titulo}"\n\nPrévia: ${r.link}\n\nGostou: na planilha, menu Tapitas → Publicar prévias.\nNão gostou: apague a linha na aba MATERIAS_TESTE.`)
+      `"${r.titulo}"\n\nPrévia: ${r.link}\n\nGostou: na planilha, menu Tapitas → Publicar prévias.\nNão gostou: apague a linha na aba MATERIAS_TESTE.\nCom charge, vão duas versões e é publicada a 1ª: para usar a 2ª, apague a 1ª da célula imageUrl (o que vem antes do |).`)
   } catch (e) {
     Logger.log(`[POST] Não consegui gerar ${tipo}: ${e && e.stack || e}`)
     MailApp.sendEmail(email, `Tapitas: não consegui gerar ${tipo}`,
@@ -151,21 +153,30 @@ function comNovaTentativa_(fn) {
 
 const POSTS_AVISO_FILA = 'Pedido anotado! Fica pronto em 2 a 6 minutos e o link chega no seu e-mail (a prévia também aparece na aba MATERIAS_TESTE). Pode fechar esta janela e continuar usando a planilha.'
 
+// Resposta da pergunta da imagem: "charge" (ou "meme") pede a charge da IA;
+// um link usa a sua foto; em branco fica o padrão de cada menu
+function escolhaImagem_(resposta, padraoCharge) {
+  const r = String(resposta || '').trim()
+  if (!r) return { imagem: '', charge: padraoCharge }
+  if (/^(charge|meme|desenh)/i.test(r)) return { imagem: '', charge: true }
+  return { imagem: r, charge: false }
+}
+
 function menuGerarMeme() {
-  const assunto = pergunta_('Gerar meme', 'Sobre o que é o meme? Conte a piada ou o que aconteceu.\n(Em branco: a IA escolhe a história mais engraçada da última rodada.)')
+  const assunto = pergunta_('Gerar meme', 'Sobre o que é o meme? Conte a piada ou o que aconteceu (pode colar uma notícia inteira).\n(Em branco: a IA escolhe a história mais engraçada da última rodada.)')
   if (assunto === null) return
-  const imagem = pergunta_('Gerar meme', 'Link de uma imagem sua (Drive ou internet), se quiser usar no lugar da charge.\n(Em branco: a IA desenha a charge.)')
-  if (imagem === null) return
-  enfileiraPost_({ tipo: 'meme', assunto, imagem })
+  const resposta = pergunta_('Gerar meme', 'Imagem do meme:\n- cole o link de uma foto sua (Drive ou internet), ou\n- deixe em branco (ou escreva CHARGE) para a IA desenhar a charge.')
+  if (resposta === null) return
+  enfileiraPost_(Object.assign({ tipo: 'meme', assunto }, escolhaImagem_(resposta, true)))
   SpreadsheetApp.getUi().alert(POSTS_AVISO_FILA)
 }
 
 function menuGerarNoticia() {
   const assunto = pergunta_('Gerar notícia', 'Qual é a notícia? Escreva o assunto e o que aconteceu (o que você escrever é tratado como verdade).')
   if (!assunto) return
-  const imagem = pergunta_('Gerar notícia', 'Link de uma foto para a capa (Drive ou internet), se quiser.\n(Em branco: sem foto de capa.)')
-  if (imagem === null) return
-  enfileiraPost_({ tipo: 'noticia', assunto, imagem })
+  const resposta = pergunta_('Gerar notícia', 'Capa da notícia:\n- cole o link de uma foto sua (Drive ou internet), ou\n- escreva CHARGE para a IA desenhar uma charge (meme) da notícia, ou\n- deixe em branco para ficar sem capa.')
+  if (resposta === null) return
+  enfileiraPost_(Object.assign({ tipo: 'noticia', assunto }, escolhaImagem_(resposta, false)))
   SpreadsheetApp.getUi().alert(POSTS_AVISO_FILA)
 }
 
@@ -183,7 +194,19 @@ function geraMemeLivre_(assunto, imagem) {
   return geraMeme_(season, week, true, { assunto, imagem, slug: `teste-meme-livre-${carimboPost_()}` })
 }
 
-function geraNoticiaLivre_(assunto, imagem) {
+// Pedido extra quando a notícia leva charge: a cena vem na mesma resposta
+const NOTICIA_PEDIDO_CHARGE = `
+A NOTÍCIA TAMBÉM LEVA UMA CHARGE (meme desenhado) NA CAPA. Depois do texto, na
+ÚLTIMA linha, escreva "CENA: " e a cena em INGLÊS, de 2 a 4 frases, para um
+desenhista que não sabe nada de fantasy football:
+  - no máximo 2 personagens, escolhidos entre os MASCOTES (copie a descrição
+    deles exatamente, sem citar o nome do time);
+  - uma ação clara e engraçada que conte a piada da notícia sozinha;
+  - cenário simples; nada de texto, placar, número ou palavra escrita na cena,
+    e nenhum objeto que costuma ter escrita (placas, cartazes, papéis, telas).
+`
+
+function geraNoticiaLivre_(assunto, imagem, charge) {
   const cfg = recapConfig_()
   const { season, week } = ultimaRodadaFechada_()
   const dossie = season ? buscaTexto_(`${cfg.site}/api/recap/context?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}&mode=week${cfg.token ? `&token=${encodeURIComponent(cfg.token)}` : ''}`) : ''
@@ -195,21 +218,39 @@ function geraNoticiaLivre_(assunto, imagem) {
     '',
     dossie ? `## CONTEXTO: DOSSIÊ DA ÚLTIMA RODADA (${season}, semana ${week})\n${dossie}` : '',
     season ? loreTexto_(cfg, times, season, week) : '',
+    charge && !capa ? `\n## MASCOTES (para a cena da charge; copie a descrição em inglês)\n${Object.keys(MEME_MASCOTES).map(t => `- ${t}: ${MEME_MASCOTES[t]}`).join('\n')}` : '',
   ].join('\n')
-  const { texto: resposta, modelo } = chamaGemini_(cfg, NOTICIA_INSTRUCOES, texto, { reserva: typeof GEMINI_RESERVA_LONGA_MS === 'number' ? GEMINI_RESERVA_LONGA_MS : 0 })
+  const instrucoes = NOTICIA_INSTRUCOES + (charge && !capa ? NOTICIA_PEDIDO_CHARGE : '')
+  const { texto: resposta, modelo } = chamaGemini_(cfg, instrucoes, texto, { reserva: typeof GEMINI_RESERVA_LONGA_MS === 'number' ? GEMINI_RESERVA_LONGA_MS : 0 })
   const n = parseMateria_(resposta)
+  const cena = ((n.corpo.match(/^\s*\**CENA:?\**:?\s*(.+)$/im) || [])[1] || '').trim()
+  n.corpo = n.corpo.replace(/^\s*\**CENA:?\**:?\s*.+$/im, '').trim()
   if (!n.titulo || n.corpo.length < 300) throw new Error(`resposta do Gemini fora do formato: ${String(resposta).slice(0, 300)}`)
+  // Charge na capa: duas versões (na prévia passam como carrossel; ao publicar
+  // vai a 1ª, então apague a que não quiser da célula imageUrl)
+  let imagens = capa ? [capa] : []
+  if (charge && !capa) {
+    if (!cena) Logger.log('[NOTÍCIA] O Gemini não mandou a CENA: a notícia sai sem charge.')
+    else {
+      const enquadramentos = [' Wide shot showing the whole scene.', ' Close-up on the characters\' faces and reactions.']
+      enquadramentos.forEach((e, i) => {
+        const blob = desenhaCharge_(MEME_ESTILO + cena + e + MEME_SEM_TEXTO)
+        if (blob) imagens.push(salvaImagemMeme_(blob.setName(`${slug}-${i + 1}.jpg`), cfg.site))
+      })
+      if (!imagens.length) Logger.log('[NOTÍCIA] A Cloudflare não devolveu a charge: a notícia sai sem capa.')
+    }
+  }
   gravaMateria_(MATERIA_ABA_TESTE, {
     title: n.titulo,
     subtitle: n.linhaFina,
     slug,
     category: NOTICIA_CATEGORIA,
     date: `'${Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd')}`,
-    imageUrl: capa,
+    imageUrl: imagens.join('|'),
     content: n.corpo,
     author: MATERIA_AUTOR,
   }, true)
-  Logger.log(`[NOTÍCIA] "${n.titulo}" (${n.corpo.split(/\s+/).length} palavras, ${modelo}). Prévia: ${cfg.site}/news/${slug}`)
+  Logger.log(`[NOTÍCIA] "${n.titulo}" (${n.corpo.split(/\s+/).length} palavras, ${modelo}${charge && cena && !capa ? `, charge: ${cena}` : ''}). Prévia: ${cfg.site}/news/${slug}`)
   return { slug, titulo: n.titulo, link: `${cfg.site}/news/${slug}` }
 }
 
