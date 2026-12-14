@@ -3,7 +3,8 @@
 // Gerador de meme e notícia da Tapitas News: a pessoa escreve o assunto,
 // escolhe a imagem (foto dela, charge da IA ou nada), a planilha gera a
 // prévia (Gemini + Cloudflare, 2 a 6 min) e daqui mesmo dá para escolher a
-// charge e publicar ou descartar. Rota: /api/news/publicar.
+// charge e publicar ou descartar. Em "Escrever eu mesmo" o texto da pessoa
+// vai sem IA, direto para a prévia. Rota: /api/news/publicar.
 
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
@@ -63,6 +64,9 @@ export default function PublicarPage() {
   const [nome, setNome] = useState('')
   const [tipo, setTipo] = useState('meme')
   const [assunto, setAssunto] = useState('')
+  const [titulo, setTitulo] = useState('')
+  const [subtitulo, setSubtitulo] = useState('')
+  const [categoria, setCategoria] = useState('Notícia')
   const [modoImagem, setModoImagem] = useState('charge')
   const [link, setLink] = useState('')
   const [arquivo, setArquivo] = useState(null)
@@ -81,11 +85,13 @@ export default function PublicarPage() {
     if (id) setPedido({ id, estado: 'fila' })
   }, [])
 
-  // Notícia pode ficar sem imagem; meme não
+  // Notícia pode ficar sem imagem e meme não; texto próprio não tem charge
   const trocaTipo = t => {
     setTipo(t)
     if (t === 'meme' && modoImagem === 'nenhuma') setModoImagem('charge')
+    if (t === 'proprio' && modoImagem === 'charge') setModoImagem('foto')
   }
+  const proprio = tipo === 'proprio'
 
   // Acompanha o pedido até ficar pronto (ou dar erro)
   const ativo = pedido && ['fila', 'gerando'].includes(pedido.estado)
@@ -109,25 +115,30 @@ export default function PublicarPage() {
     e.preventDefault()
     setErro('')
     if (tipo === 'noticia' && !assunto.trim()) { setErro('Escreva o assunto da notícia.'); return }
+    if (proprio && !titulo.trim()) { setErro('Escreva o título.'); return }
+    if (proprio && !assunto.trim()) { setErro('Escreva o texto.'); return }
     if (modoImagem === 'link' && !/^https?:\/\//i.test(link.trim())) { setErro('Cole um link que comece com http.'); return }
     if (modoImagem === 'foto' && !arquivo) { setErro('Escolha a foto.'); return }
     setEnviando(true)
     try {
       grava(SENHA_KEY, senha)
       grava(NOME_KEY, nome.trim())
-      const { id } = await chama({
+      const r = await chama({
         acao: 'pedir',
         senha,
         tipo,
+        titulo: proprio ? titulo.trim() : '',
+        subtitulo: proprio ? subtitulo.trim() : '',
+        categoria: proprio ? categoria : '',
         assunto: assunto.trim(),
         nome: nome.trim(),
         charge: modoImagem === 'charge',
         imagem: modoImagem === 'link' ? link.trim() : '',
         arquivo: modoImagem === 'foto' ? await preparaFoto(arquivo) : null,
       })
-      grava(PEDIDO_KEY, id)
+      grava(PEDIDO_KEY, r.id)
       setEscolhida(0)
-      setPedido({ id, estado: 'fila', tipo })
+      setPedido({ estado: 'fila', tipo, ...r })
     } catch (err) {
       setErro(err.message)
     } finally {
@@ -153,6 +164,8 @@ export default function PublicarPage() {
     grava(PEDIDO_KEY, '')
     setPedido(null)
     setAssunto('')
+    setTitulo('')
+    setSubtitulo('')
     setLink('')
     setArquivo(null)
     setErro('')
@@ -233,22 +246,39 @@ export default function PublicarPage() {
           </CardShell>
         ) : (
           <form onSubmit={envia}>
-            <CardShell title="Meme ou notícia" subtitle="Você conta a história, a IA escreve e desenha. Antes de ir para o site, você vê a prévia.">
+            <CardShell title="Publicar na Tapitas News" subtitle={proprio ? 'Seu texto vai do jeito que você escrever. Antes de ir para o site, você vê a prévia.' : 'Você conta a história, a IA escreve e desenha. Antes de ir para o site, você vê a prévia.'}>
               <div className="space-y-4 p-4">
                 <div>
                   <Rotulo>O que você quer?</Rotulo>
-                  <Segmented full options={[['meme', 'Meme'], ['noticia', 'Notícia']]} value={tipo} onChange={trocaTipo} />
+                  <Segmented full options={[['meme', 'Meme (IA)'], ['noticia', 'Notícia (IA)'], ['proprio', 'Eu escrevo']]} value={tipo} onChange={trocaTipo} />
                 </div>
 
+                {proprio && (
+                  <>
+                    <div>
+                      <Rotulo>Categoria</Rotulo>
+                      <Segmented full options={[['Notícia', 'Notícia'], ['Meme', 'Meme']]} value={categoria} onChange={setCategoria} />
+                    </div>
+                    <div>
+                      <Rotulo>Título</Rotulo>
+                      <input value={titulo} onChange={e => setTitulo(e.target.value)} maxLength={200} className={campo} placeholder="Curto e forte" />
+                    </div>
+                    <div>
+                      <Rotulo extra="opcional">Linha fina</Rotulo>
+                      <input value={subtitulo} onChange={e => setSubtitulo(e.target.value)} maxLength={300} className={campo} placeholder="Uma frase que complementa o título" />
+                    </div>
+                  </>
+                )}
+
                 <div>
-                  <Rotulo extra={tipo === 'meme' ? 'opcional' : ''}>{tipo === 'meme' ? 'Qual é a piada?' : 'Qual é a notícia?'}</Rotulo>
+                  <Rotulo extra={proprio ? 'aceita Markdown (## intertítulo, **negrito**)' : tipo === 'meme' ? 'opcional' : ''}>{proprio ? 'Texto' : tipo === 'meme' ? 'Qual é a piada?' : 'Qual é a notícia?'}</Rotulo>
                   <textarea
                     value={assunto}
                     onChange={e => setAssunto(e.target.value)}
-                    rows={6}
-                    maxLength={6000}
+                    rows={proprio ? 12 : 6}
+                    maxLength={proprio ? 20000 : 6000}
                     className={campo}
-                    placeholder={tipo === 'meme' ? 'Conte o que aconteceu (pode colar uma notícia inteira). Em branco: a IA escolhe a história mais engraçada da última rodada.' : 'Conte o que aconteceu, com os detalhes. O que você escrever é tratado como verdade.'}
+                    placeholder={proprio ? 'Escreva o post. Para pôr uma foto ou GIF no meio do texto: ![legenda](link)' : tipo === 'meme' ? 'Conte o que aconteceu (pode colar uma notícia inteira). Em branco: a IA escolhe a história mais engraçada da última rodada.' : 'Conte o que aconteceu, com os detalhes. O que você escrever é tratado como verdade.'}
                   />
                 </div>
 
@@ -256,13 +286,13 @@ export default function PublicarPage() {
                   <Rotulo>Imagem</Rotulo>
                   <Segmented
                     full
-                    options={[['charge', 'Charge da IA'], ['foto', 'Minha foto'], ['link', 'Link'], ...(tipo === 'noticia' ? [['nenhuma', 'Sem imagem']] : [])]}
+                    options={[...(proprio ? [] : [['charge', 'Charge da IA']]), ['foto', 'Minha foto'], ['link', 'Link'], ...(tipo !== 'meme' ? [['nenhuma', 'Sem imagem']] : [])]}
                     value={modoImagem}
                     onChange={setModoImagem}
                   />
                   <div className="mt-2 text-[12px] text-[#6B7280]">
                     {modoImagem === 'charge' && <span className="inline-flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> A IA desenha duas versões com os mascotes da liga e você escolhe uma.</span>}
-                    {modoImagem === 'nenhuma' && 'A notícia sai sem foto de capa.'}
+                    {modoImagem === 'nenhuma' && 'O post sai sem foto de capa.'}
                   </div>
                   {modoImagem === 'foto' && (
                     <div className="mt-2">
@@ -280,7 +310,7 @@ export default function PublicarPage() {
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
                     <Rotulo extra="opcional">Seu nome</Rotulo>
-                    <input value={nome} onChange={e => setNome(e.target.value)} maxLength={40} className={campo} placeholder="Aparece como autor da pauta" />
+                    <input value={nome} onChange={e => setNome(e.target.value)} maxLength={40} className={campo} placeholder={proprio ? 'Aparece como autor' : 'Aparece como autor da pauta'} />
                   </div>
                   <div>
                     <Rotulo>Senha da liga</Rotulo>
@@ -289,7 +319,7 @@ export default function PublicarPage() {
                 </div>
 
                 <button type="submit" disabled={enviando || !senha} className={`${botao} w-full bg-[#D01F2D] text-white hover:bg-[#B01A26]`}>
-                  {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} Gerar prévia
+                  {enviando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />} {proprio ? 'Ver prévia' : 'Gerar prévia'}
                 </button>
               </div>
             </CardShell>
