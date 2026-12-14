@@ -325,8 +325,9 @@ function atualizaCalendario() {
 // ano seguinte, semanas 1 a 14). Você recebe um e-mail com ela. Regra:
 //   - 2 jogos contra cada adversário da própria divisão (NFC/AFC);
 //   - 1 jogo contra cada time da outra divisão;
-//   - semana 14: 1º x 1º, 2º x 2º... das duas divisões, pela classificação
-//     final da temporada regular que acabou (a do Sleeper, por divisão).
+//   - uma rodada com 1º x 1º, 2º x 2º... das duas divisões, pela classificação
+//     final da temporada regular que acabou (a do Sleeper, por divisão), em
+//     qualquer semana (sorteada como as outras).
 // A ordem das semanas é sorteada evitando repetir o mesmo confronto na mesma
 // semana dos últimos 3 anos, revanche em semanas seguidas e a revanche da
 // divisão muito perto do primeiro jogo.
@@ -428,8 +429,9 @@ function geraCalendarioProximaTemporada2026_() {
   return { ok: true, texto };
 }
 
-// Sorteio da tabela: semanas 1 a 13 (divisão em turno e returno, um jogo contra
-// cada time da outra divisão) e semana 14 (mesma posição na divisão)
+// Sorteio da tabela: 14 rodadas (divisão em turno e returno, um jogo contra
+// cada time da outra divisão e a rodada da mesma posição na divisão), em
+// qualquer ordem
 function sorteiaTabela2026_(divA, divB, historico, ultimoAno, ano) {
   let seed = ano * 7919;
   const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -479,7 +481,7 @@ function sorteiaTabela2026_(divA, divB, historico, ultimoAno, ano) {
     const todas = rodadas.concat(cheias);
     // Várias ordens das mesmas rodadas. Pontuação: quanto menor, melhor
     for (let ordem = 0; ordem < 60; ordem++) {
-      const semanas = embaralha(todas).concat([final]);
+      const semanas = embaralha(todas.concat([final]));
       let pontos = 0, repetidos = 0;
       const ultimaVez = {};
       semanas.forEach((jogos, w) => jogos.forEach(([a, b]) => {

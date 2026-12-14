@@ -1,6 +1,5 @@
 export const DRAFT_PHOTOS = {
   2026: [
-    { file: 'foto1.jpg', caption: '' },
     { file: 'foto2.jpg', caption: '' },
     { file: 'foto3.jpg', caption: '' },
     { file: 'foto4.jpg', caption: '' },
@@ -15,7 +14,6 @@ export const DRAFT_PHOTOS = {
     { file: 'foto4.jpg', caption: 'O cobiçado troféu' },
     { file: 'foto5.jpg', caption: 'A competição pelas Picks' },
     { file: 'foto6.jpg', caption: 'A magia do Draft' },
-    { file: 'foto7.jpg', caption: 'Pausa para descansar' },
     { file: 'foto8.jpg', caption: 'Draft finalizado com sucesso' },
   ],
   2024: [
