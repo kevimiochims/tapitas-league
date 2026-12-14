@@ -414,7 +414,7 @@ function doPost(e) {
 }
 
 function pedidoDoSite_(d) {
-  const tipo = d.tipo === 'noticia' ? 'noticia' : 'meme'
+  const tipo = d.tipo === 'noticia' || d.tipo === 'proprio' ? d.tipo : 'meme'
   const assunto = String(d.assunto || '').trim().slice(0, 6000)
   if (tipo === 'noticia' && !assunto) throw new Error('escreva o assunto da notícia')
   let imagem = String(d.imagem || '').trim().slice(0, 1000)
@@ -430,6 +430,7 @@ function pedidoDoSite_(d) {
   const id = Utilities.getUuid().replace(/-/g, '').slice(0, 8)
   const nome = String(d.nome || '').trim().slice(0, 40)
   limpaPedidosAntigos_()
+  if (tipo === 'proprio') return postProprio_(d, id, nome, imagem)
   estadoPedido_(id, { estado: 'fila', tipo, nome, criado: Date.now() })
   enfileiraPost_({ tipo, assunto, imagem, charge, id, nome, origem: 'site' })
   return { id }
@@ -472,7 +473,8 @@ function publicaPedidoDoSite_(d) {
   if (!st) throw new Error('pedido não encontrado')
   if (st.estado === 'publicado') return { estado: 'publicado', link: st.link }
   if (st.estado !== 'pronto') throw new Error('a prévia ainda não está pronta')
-  const autor = st.nome ? `${MATERIA_AUTOR} · pauta de ${st.nome}` : ''
+  // Texto da própria pessoa: ela é a autora; gerado pela IA: "pauta de"
+  const autor = st.tipo === 'proprio' ? st.nome || MATERIA_AUTOR : st.nome ? `${MATERIA_AUTOR} · pauta de ${st.nome}` : ''
   const n = comNovaTentativa_(() => publicaPostsLivres_({ slug: st.slug, imagem: d.imagem, autor }))
   if (!n) throw new Error('não achei a prévia na MATERIAS_TESTE (já foi publicada ou apagada?)')
   const site = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || '').replace(/\/+$/, '')
@@ -491,4 +493,27 @@ function descartaPedidoDoSite_(id) {
   if (st.estado === 'fila') salvaFilaPosts_(filaPosts_().filter(p => p.id !== id))
   estadoPedido_(id, { estado: 'descartado' })
   return { estado: 'descartado' }
+}
+
+// "Escrever eu mesmo": o texto da pessoa vai do jeito que está, sem IA. Entra
+// direto como prévia (pronto), para ela conferir e publicar.
+function postProprio_(d, id, nome, imagem) {
+  const titulo = String(d.titulo || '').trim().slice(0, 200)
+  const texto = String(d.assunto || '').trim().slice(0, 20000)
+  if (!titulo) throw new Error('escreva o título')
+  if (!texto) throw new Error('escreva o texto')
+  const categoria = d.categoria === 'Meme' ? 'Meme' : NOTICIA_CATEGORIA
+  const slug = `teste-noticia-${carimboPost_()}-${id}`
+  gravaMateria_(MATERIA_ABA_TESTE, {
+    title: titulo,
+    subtitle: String(d.subtitulo || '').trim().slice(0, 300),
+    slug,
+    category: categoria,
+    date: `'${Utilities.formatDate(new Date(), 'America/Sao_Paulo', 'yyyy-MM-dd')}`,
+    imageUrl: imagem ? imagemParaSite_(imagem, slug) : '',
+    content: texto,
+    author: nome || MATERIA_AUTOR,
+  }, true)
+  estadoPedido_(id, { estado: 'pronto', tipo: 'proprio', nome, slug, titulo, criado: Date.now() })
+  return Object.assign({ id }, statusDoPedido_(id))
 }

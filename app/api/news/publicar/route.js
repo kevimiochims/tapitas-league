@@ -41,6 +41,9 @@ export async function POST(request) {
     arquivo: dados.arquivo,
     charge: dados.charge,
     nome: dados.nome,
+    titulo: dados.titulo,
+    subtitulo: dados.subtitulo,
+    categoria: dados.categoria,
   }
   try {
     // O Apps Script responde com um redirecionamento; o fetch segue sozinho
