@@ -321,3 +321,95 @@ function clearDraftYear() {
   }
   Logger.log(`Picks de ${year} removidas.`)
 }
+
+// =============================================================================
+// FOTOS DO DRAFT DAY (Google Drive → aba DRAFT_FOTOS → página Draft)
+// -----------------------------------------------------------------------------
+// 1. No Drive, pasta "Tapitas League - Fotos do Draft", com uma subpasta por
+//    ano (ex.: "2027"). Rode criaPastaFotosDoDraft() uma vez para criar a pasta
+//    do ano atual; o log mostra o link.
+// 2. Jogue as fotos na pasta do ano. A automação (9h e 15h) coloca cada foto
+//    na aba DRAFT_FOTOS (Season | Arquivo | Foto | Legenda | Ordem | Mostrar) e
+//    deixa o arquivo visível por link (só quem tem o link vê). Na mão:
+//    sincronizaFotosDoDraft().
+// 3. Na aba DRAFT_FOTOS: escreva a Legenda, mude a Ordem e ponha "não" em
+//    Mostrar para esconder uma foto. Apagar a foto do Drive tira ela do site.
+// Temporadas sem fotos na aba continuam com as fotos antigas do site.
+// =============================================================================
+const DRAFT_FOTOS_PASTA = 'Tapitas League - Fotos do Draft'
+const DRAFT_FOTOS_ABA = 'DRAFT_FOTOS'
+const DRAFT_FOTOS_HEADERS = ['Season', 'Arquivo', 'Foto', 'Legenda', 'Ordem', 'Mostrar', 'Id']
+
+function pastaFotosDoDraft_() {
+  const it = DriveApp.getFoldersByName(DRAFT_FOTOS_PASTA)
+  return it.hasNext() ? it.next() : DriveApp.createFolder(DRAFT_FOTOS_PASTA)
+}
+
+function criaPastaFotosDoDraft() {
+  const raiz = pastaFotosDoDraft_()
+  const ano = String(draftYear_())
+  const it = raiz.getFoldersByName(ano)
+  const pasta = it.hasNext() ? it.next() : raiz.createFolder(ano)
+  abaFotosDoDraft_()
+  Logger.log(`[FOTOS DO DRAFT] Pasta de ${ano}: ${pasta.getUrl()} (jogue as fotos aqui).`)
+}
+
+function abaFotosDoDraft_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  let sh = ss.getSheetByName(DRAFT_FOTOS_ABA)
+  if (!sh) {
+    sh = ss.insertSheet(DRAFT_FOTOS_ABA)
+    sh.getRange(1, 1, 1, DRAFT_FOTOS_HEADERS.length).setValues([DRAFT_FOTOS_HEADERS]).setFontWeight('bold')
+    sh.setFrozenRows(1)
+  }
+  return sh
+}
+
+function sincronizaFotosDoDraft() {
+  const r = sincronizaFotosDoDraft_()
+  Logger.log(`[FOTOS DO DRAFT] ${r.novas} foto(s) nova(s), ${r.removidas} removida(s).`)
+}
+
+function sincronizaFotosDoDraft_() {
+  const it = DriveApp.getFoldersByName(DRAFT_FOTOS_PASTA)
+  if (!it.hasNext()) return { novas: 0, removidas: 0 }
+  const raiz = it.next()
+  const sh = abaFotosDoDraft_()
+  const values = sh.getDataRange().getValues()
+  const h = values[0].map(v => String(v).trim())
+  const col = k => h.indexOf(k)
+  const iS = col('Season'), iA = col('Arquivo'), iF = col('Foto'), iO = col('Ordem'), iId = col('Id')
+  const naAba = new Set(values.slice(1).map(r => String(r[iId] || '').trim()).filter(Boolean))
+  const noDrive = new Set()
+  const novas = []
+  const anos = raiz.getFolders()
+  while (anos.hasNext()) {
+    const pasta = anos.next()
+    const ano = parseInt(pasta.getName())
+    if (!ano) continue
+    const arquivos = []
+    const files = pasta.getFiles()
+    while (files.hasNext()) {
+      const f = files.next()
+      if (!/^image\//.test(f.getMimeType())) continue
+      noDrive.add(f.getId())
+      if (!naAba.has(f.getId())) arquivos.push(f)
+    }
+    arquivos.sort((a, b) => a.getName().localeCompare(b.getName(), undefined, { numeric: true }))
+    const jaTem = values.slice(1).filter(r => parseInt(r[iS]) === ano).length
+    arquivos.forEach((f, k) => {
+      try { f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW) } catch (e) { Logger.log(`[FOTOS DO DRAFT] Não consegui deixar ${f.getName()} visível por link: ${e.message}`) }
+      const linha = h.map(() => '')
+      linha[iS] = ano; linha[iA] = f.getName(); linha[iF] = `/api/pr-photo/${f.getId()}`; linha[iO] = jaTem + k + 1; linha[iId] = f.getId()
+      novas.push(linha)
+    })
+  }
+  // Foto apagada (ou tirada da pasta) no Drive: sai da aba
+  let removidas = 0
+  for (let i = values.length - 1; i >= 1; i--) {
+    const id = String(values[i][iId] || '').trim()
+    if (id && !noDrive.has(id)) { sh.deleteRow(i + 1); removidas++ }
+  }
+  if (novas.length) sh.getRange(sh.getLastRow() + 1, 1, novas.length, h.length).setValues(novas)
+  return { novas: novas.length, removidas }
+}

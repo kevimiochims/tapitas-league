@@ -11,7 +11,8 @@
 // para que recaps de temporadas antigas não "saibam" o que veio depois.
 
 import { getSheetRows } from './sheets'
-import { getLeagueTransactions } from './leagueTransactions'
+import { getLeagueChain, getLeagueTransactions } from './leagueTransactions'
+import { fetchJson } from './cache'
 import { getLeagueInfo, getSleeperWeek } from './leagueSchedule'
 
 const ROSTER_CONFIG = {
@@ -1050,5 +1051,256 @@ export function renderWeekContext(ctx) {
     L.push('## RECAPS JÁ PUBLICADOS DESTA RODADA (use como apoio e para manter a mesma versão dos fatos; não copie frases)')
     ctx.recaps.forEach(r => L.push(`- ${r}`))
   }
+  return L.join('\n')
+}
+
+
+// =============================================================================
+// DOSSIÊ DA TEMPORADA (Season Recap da página History)
+// =============================================================================
+// Posição final pelos jogos decisivos (formato com 3rd/5th/7th/8th Place e
+// Unicórnio); nas temporadas antigas, só campeão, vice e unicórnio
+function finalPlaces(seasonRows) {
+  const place = { 'tapitas bowl': [1, 2], '3rd place': [3, 4], '5th place': [5, 6], '7th place': [7, null], '8th place': [8, null], unicornio: [9, 10], unicorn: [9, 10] }
+  const out = {}
+  seasonRows.forEach(g => {
+    const p = place[gtype(g)]
+    if (!p) return
+    const r = resultOf(g)
+    const pos = r === 'W' ? p[0] : r === 'L' ? p[1] : null
+    if (pos) out[str(g.Team)] = pos
+  })
+  return out
+}
+
+export async function buildSeasonContext({ season }) {
+  const { games, transactions } = await loadData()
+  const rowsAll = teamGames(games)
+  const seasonRows = rowsAll.filter(x => str(x.Season) === str(season))
+  if (!seasonRows.length) return null
+  const last = [...seasonRows].sort(byOrder)[seasonRows.length - 1]
+  const rows = rowsAll.filter(x => order(x) <= order(last))
+  const previousRows = rowsAll.filter(x => Number(str(x.Season)) < Number(season))
+  const hon = honors(rows)
+  const h = hon[str(season)] || {}
+  const reg = seasonRows.filter(isReg)
+  const table = standings(seasonRows, str(season)).map(r => {
+    const pa = reg.filter(x => norm(x.Team) === norm(r.team)).reduce((t, x) => t + num(x.PA), 0)
+    return { ...r, pa }
+  })
+  const places = finalPlaces(seasonRows)
+
+  // Playoffs e consolação, em ordem
+  const decisive = uniqueGames(seasonRows.filter(x => !isReg(x))).sort(byOrder).map(x => {
+    const r = resultOf(x)
+    const winner = r === 'W' ? str(x.Team) : r === 'L' ? str(x.Opponent) : null
+    return { week: str(x.Week), stage: str(x.GameStage), type: str(x.GameType), a: str(x.Team), b: str(x.Opponent), pa: f2(num(x.PF)), pb: f2(num(x.PA)), winner }
+  })
+
+  // Campanha semana a semana de cada time (temporada regular)
+  const runs = table.map(r => {
+    const list = reg.filter(x => norm(x.Team) === norm(r.team)).sort(byOrder)
+    return { team: r.team, seq: list.map(x => resultOf(x)).join('') }
+  })
+
+  // Destaques
+  const single = seasonRows.filter(x => !isDouble(x))
+  const byPF = [...single].sort((a, b) => num(b.PF) - num(a.PF))
+  const wins = uniqueGames(single).map(x => (resultOf(x) === 'L' ? { ...x, Team: x.Opponent, Opponent: x.Team, PF: x.PA, PA: x.PF } : x)).filter(x => num(x.PF) !== num(x.PA))
+  const byMargin = [...wins].sort((a, b) => (num(b.PF) - num(b.PA)) - (num(a.PF) - num(a.PA)))
+  const starters = single.flatMap(x => lineup(x).starters.map(p => ({ ...p, team: str(x.Team), week: str(x.Week), stage: stage(x) })))
+  const topGames = [...starters].filter(p => p.slot !== 'DEF').sort((a, b) => b.pts - a.pts).slice(0, 8)
+  // Total de pontos como titular na temporada (jogador por time)
+  const totals = {}
+  starters.forEach(p => {
+    const k = `${p.name}|${p.team}`
+    totals[k] = totals[k] || { name: p.name, team: p.team, pts: 0, n: 0 }
+    totals[k].pts += p.pts
+    totals[k].n++
+  })
+  const totalList = Object.values(totals).sort((a, b) => b.pts - a.pts)
+  const mvpByTeam = table.map(r => totalList.find(t => norm(t.team) === norm(r.team))).filter(Boolean)
+
+  const weeklyHigh = {}
+  const weeks = [...new Set(reg.map(x => str(x.Week)))]
+  weeks.forEach(w => {
+    const best = reg.filter(x => str(x.Week) === w).sort((a, b) => num(b.PF) - num(a.PF))[0]
+    if (best) weeklyHigh[str(best.Team)] = (weeklyHigh[str(best.Team)] || 0) + 1
+  })
+  const pr1 = {}
+  reg.filter(x => num(x['Power Ranking']) === 1).forEach(x => { pr1[str(x.Team)] = (pr1[str(x.Team)] || 0) + 1 })
+  const streaks = allStreaks(seasonRows).filter(s => s.n >= 3).sort((a, b) => b.n - a.n).slice(0, 6)
+
+  // Recordes da liga feitos nesta temporada (itens do livro com o ano)
+  const book = recordBook(rows, hon)
+  const seasonRecords = book.filter(line => line.includes(` ${str(season)} W`) || line.includes(` ${str(season)})`))
+
+  const trades = (transactions || []).filter(t => String(t.season) === str(season) && t.type === 'trade').map(t =>
+    t.moves.map(m => `${m.team} recebeu ${[...m.adds.map(p => p.name), ...m.picksIn.map(p => `pick R${p.round} ${p.season}`)].join(', ') || 'nada'}`).join(' · ') + ` (W${t.week})`)
+  const moves = {}
+  ;(transactions || []).filter(t => String(t.season) === str(season) && t.type !== 'trade').forEach(t => t.teams.forEach(tm => { moves[tm] = (moves[tm] || 0) + 1 }))
+
+  const prevHon = honors(previousRows)
+  const prevSeason = String(Number(season) - 1)
+  return {
+    mode: 'season',
+    season: str(season),
+    champion: h.champion || null,
+    vice: h.vice || null,
+    unicorn: h.unicorn || null,
+    previous: prevHon[prevSeason] ? { season: prevSeason, ...prevHon[prevSeason] } : null,
+    table,
+    places,
+    decisive,
+    runs,
+    highs: {
+      topScores: byPF.slice(0, 5).map(x => `${str(x.Team)} ${f2(num(x.PF))} (W${str(x.Week)} vs ${str(x.Opponent)})`),
+      lowScores: byPF.slice(-3).reverse().map(x => `${str(x.Team)} ${f2(num(x.PF))} (W${str(x.Week)} vs ${str(x.Opponent)})`),
+      biggestWins: byMargin.slice(0, 3).map(x => `${str(x.Team)} ${f2(num(x.PF))} x ${f2(num(x.PA))} ${str(x.Opponent)} (W${str(x.Week)}, margem ${f2(num(x.PF) - num(x.PA))})`),
+      closest: byMargin.slice(-3).reverse().map(x => `${str(x.Team)} ${f2(num(x.PF))} x ${f2(num(x.PA))} ${str(x.Opponent)} (W${str(x.Week)}, margem ${f2(num(x.PF) - num(x.PA))})`),
+      topGames: topGames.map(p => `${p.name} (${p.team}) ${f2(p.pts)} na W${p.week}`),
+      topTotals: totalList.slice(0, 10).map(t => `${t.name} (${t.team}) ${f2(t.pts)} em ${t.n} jogo(s) como titular`),
+      mvpByTeam: mvpByTeam.map(t => `${t.team}: ${t.name} ${f2(t.pts)}`),
+      weeklyHigh: Object.entries(weeklyHigh).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`),
+      pr1: Object.entries(pr1).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`),
+      streaks: streaks.map(s => `${s.type === 'W' ? 'vitórias' : 'derrotas'}: ${s.n} seguidas (${streakWhere(s)})`),
+    },
+    seasonRecords,
+    trades,
+    moves: Object.entries(moves).sort((a, b) => b[1] - a[1]).map(([t, n]) => `${t} ${n}`),
+    weekRecaps: [...new Set(seasonRows.filter(x => isFinal(x) || isUnicorn(x)).map(x => str(x['Recap da Partida'])).filter(Boolean))].map(r => trimRecap(r, 900)),
+    honors: hon,
+  }
+}
+
+export function renderSeasonContext(ctx) {
+  const L = []
+  const add = (title, items) => { if (items && items.length) { L.push(''); L.push(`## ${title}`); items.forEach(x => L.push(`- ${x}`)) } }
+  L.push(`# DOSSIÊ DA TEMPORADA ${ctx.season} DA TAPITAS LEAGUE`)
+  L.push('')
+  L.push(`CAMPEÃO: ${ctx.champion || '—'} · VICE: ${ctx.vice || '—'} · UNICÓRNIO (último): ${ctx.unicorn || '—'}`)
+  if (ctx.previous) L.push(`Temporada anterior (${ctx.previous.season}): campeão ${ctx.previous.champion || '—'}, vice ${ctx.previous.vice || '—'}, unicórnio ${ctx.previous.unicorn || '—'}.`)
+  L.push('')
+  L.push('## CLASSIFICAÇÃO FINAL DA TEMPORADA REGULAR')
+  ctx.table.forEach(r => L.push(`${r.rank}. ${r.team} ${recordStr(r)} · ${f2(r.pf)} pontos feitos · ${f2(r.pa)} sofridos${ctx.places[r.team] ? ` · terminou a temporada em ${ctx.places[r.team]}º` : ''}`))
+  add('PLAYOFFS E CONSOLAÇÃO (em ordem)', ctx.decisive.map(d => `W${d.week} ${d.type || d.stage}: ${d.a} ${d.pa} x ${d.pb} ${d.b}${d.winner ? ` → ${d.winner}` : ' → empate'}`))
+  add('CAMPANHA DE CADA TIME SEMANA A SEMANA (temporada regular; W = vitória, L = derrota)', ctx.runs.map(r => `${r.team}: ${r.seq}`))
+  const h = ctx.highs
+  add('MAIORES PONTUAÇÕES DE TIME', h.topScores)
+  add('MENORES PONTUAÇÕES DE TIME', h.lowScores)
+  add('MAIORES VITÓRIAS', h.biggestWins)
+  add('JOGOS MAIS APERTADOS', h.closest)
+  add('MELHORES ATUAÇÕES INDIVIDUAIS (titular, um jogo)', h.topGames)
+  add('JOGADORES QUE MAIS PONTUARAM NA TEMPORADA (como titular)', h.topTotals)
+  add('MVP DE CADA TIME (mais pontos como titular)', h.mvpByTeam)
+  add('MAIOR PONTUAÇÃO DA SEMANA (temporada regular): quantas vezes cada time', h.weeklyHigh)
+  add('SEMANAS EM #1 DO POWER RANKING (temporada regular)', h.pr1)
+  add('SEQUÊNCIAS DA TEMPORADA', h.streaks)
+  add('RECORDES DA LIGA FEITOS NESTA TEMPORADA (já verificados)', ctx.seasonRecords)
+  add('TRADES DA TEMPORADA', ctx.trades)
+  add('MOVIMENTAÇÕES (waivers e free agents) POR TIME', ctx.moves)
+  add('RECAPS JÁ PUBLICADOS DA FINAL E DO UNICÓRNIO (mantenha a mesma versão dos fatos; não copie frases)', ctx.weekRecaps)
+  L.push('')
+  L.push('## CAMPEÕES / VICES / UNICÓRNIOS DA HISTÓRIA')
+  Object.entries(ctx.honors).sort((x, y) => Number(x[0]) - Number(y[0])).forEach(([s, hh]) => L.push(`- ${s}: campeão ${hh.champion || '—'}, vice ${hh.vice || '—'}, unicórnio ${hh.unicorn || '—'}`))
+  return L.join('\n')
+}
+
+// =============================================================================
+// DOSSIÊ DO DRAFT (Draft Recap da página Draft)
+// =============================================================================
+const TAGGED = ['tag', 'tagged', 'tageado', 'tageada']
+
+export async function buildDraftContext({ season }) {
+  const [board, { games }] = await Promise.all([getSheetRows('DRAFT_BOARD', { fresh: true }), loadData()])
+  const picks = board.filter(r => str(r.Season) === str(season)).map(r => ({
+    round: num(r.Round), pick: num(r.Pick), team: str(r.Team), player: str(r.Player), pos: str(r.Position).toUpperCase(),
+    tag: TAGGED.includes(norm(r.Tag_Ok)),
+  })).sort((a, b) => a.pick - b.pick)
+  if (!picks.length) return null
+
+  // Dados do Sleeper: anos de NFL, time da NFL e ADP/projeção da temporada
+  let meta = new Map(), proj = {}
+  try {
+    const chain = await getLeagueChain()
+    const league = chain.find(l => l.season === str(season))
+    if (league) {
+      const drafts = await fetchJson(`https://api.sleeper.app/v1/league/${league.leagueId}/drafts`)
+      const d = (drafts || []).find(x => str(x.season) === str(season)) || (drafts || [])[0]
+      if (d) {
+        const sp = await fetchJson(`https://api.sleeper.app/v1/draft/${d.draft_id}/picks`)
+        ;(sp || []).forEach(p => meta.set(Number(p.pick_no), { id: str(p.player_id), years: p.metadata?.years_exp, nfl: p.metadata?.team || '' }))
+      }
+      proj = await fetchJson(`https://api.sleeper.app/v1/projections/nfl/regular/${season}`).catch(() => ({}))
+    }
+  } catch (err) {
+    console.error('[draft-context] sleeper', err.message)
+  }
+  const info = p => {
+    const m = meta.get(p.pick) || {}
+    const pr = m.id ? proj[m.id] : null
+    const adp = pr && Number(pr.adp_2qb) < 900 ? Number(pr.adp_2qb) : null
+    const pts = pr && Number(pr.pts_half_ppr) > 0 ? Number(pr.pts_half_ppr) : null
+    return { ...p, rookie: String(m.years) === '0', nfl: m.nfl, adp, pts }
+  }
+  const all = picks.map(info)
+
+  // Temporada anterior: classificação final e campeão (ordem do draft)
+  const prev = String(Number(season) - 1)
+  const prevRows = teamGames(games).filter(x => str(x.Season) === prev)
+  const prevTable = standings(prevRows, prev)
+  const prevPlaces = finalPlaces(prevRows)
+  const prevHon = honors(teamGames(games).filter(x => Number(str(x.Season)) <= Number(prev)))[prev] || {}
+
+  const teams = [...new Set(all.map(p => p.team))]
+  const byTeam = teams.map(team => {
+    const list = all.filter(p => p.team === team)
+    const counts = {}
+    list.forEach(p => { counts[p.pos] = (counts[p.pos] || 0) + 1 })
+    const pr = prevTable.find(r => norm(r.team) === norm(team))
+    return { team, list, counts, prev: pr ? `${recordStr(pr)} na temporada regular de ${prev}${prevPlaces[team] ? `, terminou em ${prevPlaces[team]}º` : ''}` : '' }
+  })
+  const firstAt = {}
+  all.forEach(p => { if (!firstAt[p.pos]) firstAt[p.pos] = p })
+  // Barganhas e apostas: só jogadores de linha com ADP de verdade (K e DEF
+  // quase não têm ADP) e sem as tags, que custam uma pick fixa
+  const withAdp = all.filter(p => p.adp && p.adp < 250 && !p.tag && !['K', 'DEF'].includes(p.pos))
+  const steals = [...withAdp].sort((a, b) => (b.pick - b.adp) - (a.pick - a.adp)).slice(0, 5)
+  const reaches = [...withAdp].sort((a, b) => (a.pick - a.adp) - (b.pick - b.adp)).slice(0, 5)
+  return {
+    mode: 'draft',
+    season: str(season),
+    rounds: Math.max(...all.map(p => p.round)),
+    picks: all,
+    byTeam,
+    firstAt,
+    steals: steals.filter(p => p.pick - p.adp >= 10),
+    reaches: reaches.filter(p => p.adp - p.pick >= 10),
+    rookies: all.filter(p => p.rookie),
+    tags: all.filter(p => p.tag),
+    previous: { season: prev, champion: prevHon.champion || null, vice: prevHon.vice || null, unicorn: prevHon.unicorn || null },
+  }
+}
+
+export function renderDraftContext(ctx) {
+  const L = []
+  const fmt = p => `${p.round}.${String(((p.pick - 1) % ctx.byTeam.length) + 1).padStart(2, '0')} (#${p.pick}) ${p.player} ${p.pos}${p.nfl ? ` ${p.nfl}` : ''}${p.rookie ? ' · ROOKIE' : ''}${p.tag ? ' · TAG (mantido da temporada anterior)' : ''}${p.adp ? ` · ADP ${p.adp.toFixed(1)}` : ''}`
+  L.push(`# DOSSIÊ DO DRAFT ${ctx.season} DA TAPITAS LEAGUE`)
+  L.push(`${ctx.rounds} rodadas, ${ctx.byTeam.length} times, draft snake, liga com 2 QBs titulares. ADP = posição média no draft em ligas 2QB do Sleeper (referência de mercado; pick bem depois do ADP = barganha, bem antes = aposta).`)
+  if (ctx.previous.champion) L.push(`Temporada anterior (${ctx.previous.season}): campeão ${ctx.previous.champion}, vice ${ctx.previous.vice || '—'}, unicórnio ${ctx.previous.unicorn || '—'}.`)
+  ctx.byTeam.forEach(t => {
+    L.push('')
+    L.push(`## ${t.team}${t.prev ? ` (${t.prev})` : ''}`)
+    L.push(`Por posição: ${Object.entries(t.counts).map(([k, v]) => `${k} ${v}`).join(', ')}`)
+    t.list.forEach(p => L.push(`- ${fmt(p)}`))
+  })
+  L.push('')
+  L.push('## PRIMEIRO JOGADOR DE CADA POSIÇÃO')
+  Object.values(ctx.firstAt).forEach(p => L.push(`- ${p.pos}: ${p.player} (${p.team}, pick #${p.pick})`))
+  const add = (title, items) => { if (items.length) { L.push(''); L.push(`## ${title}`); items.forEach(p => L.push(`- ${p.team}: ${fmt(p)}`)) } }
+  add('TAGS (jogadores mantidos da temporada anterior)', ctx.tags)
+  add('ROOKIES DRAFTADOS', ctx.rookies)
+  add('BARGANHAS (pick bem depois do ADP)', ctx.steals)
+  add('APOSTAS (pick bem antes do ADP)', ctx.reaches)
   return L.join('\n')
 }

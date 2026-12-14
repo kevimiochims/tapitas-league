@@ -13,7 +13,7 @@ const WEEKS = Array.from({ length: 19 }, (_, i) => i) // 0 = pré-temporada
 const teamKey = v => String(v || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '')
 
 // Temporadas da liga no Sleeper, da atual para trás
-function getLeagueChain() {
+export function getLeagueChain() {
   return cached('sleeper:league-chain', 12 * 3600, async () => {
     const chain = []
     let id = await getSleeperLeagueId()

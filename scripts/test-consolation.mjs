@@ -550,5 +550,151 @@ check('Tag_Ok pela GAME_FACTS_ALL bate com o Sleeper em pelo menos 95% das picks
   assert.ok(certo / dbp.length >= 0.95, `${certo}/${dbp.length}`)
 })
 
+console.log('\n11) Calendário da temporada seguinte (regra da liga)')
+const NFC = ['OldBrady', 'Pequers Verde', 'Rincao Settlers', 'Patrolao Squad', 'Peytao da Massa']
+const AFC = ['Howmuch', 'I am Megatron', 'Ocupa e Resiste', 'H-Lera do Mahl', 'Moneyball']
+const confereTabela = (t, a, b) => {
+  assert.ok(t, 'sem tabela')
+  assert.equal(t.semanas.length, 14)
+  const vezes = {}
+  t.semanas.forEach((jogos, w) => {
+    assert.equal(jogos.length, 5, `semana ${w + 1} com ${jogos.length} jogos`)
+    const times = jogos.flat()
+    assert.equal(new Set(times).size, 10, `semana ${w + 1}: time repetido ou faltando`)
+    jogos.forEach(([x, y]) => { const k = [x, y].sort().join(' x '); vezes[k] = (vezes[k] || 0) + 1 })
+  })
+  const div = (x, y) => (a.includes(x) && a.includes(y)) || (b.includes(x) && b.includes(y))
+  a.concat(b).forEach((x, i, all) => all.slice(i + 1).forEach(y => {
+    const k = [x, y].sort().join(' x ')
+    const esperado = div(x, y) ? 2 : (a.indexOf(x) >= 0 ? a.indexOf(x) === b.indexOf(y) : b.indexOf(x) === a.indexOf(y)) ? 2 : 1
+    assert.equal(vezes[k] || 0, esperado, `${k}: ${vezes[k] || 0} jogo(s), esperado ${esperado}`)
+  }))
+  assert.deepEqual(t.semanas[13].map(j => j.join(' x ')), a.map((x, i) => `${x} x ${b[i]}`))
+  // Nunca o mesmo confronto em semanas seguidas
+  for (let w = 1; w < 14; w++) {
+    const antes = new Set(t.semanas[w - 1].map(j => [...j].sort().join(' x ')))
+    t.semanas[w].forEach(j => assert.ok(!antes.has([...j].sort().join(' x ')), `revanche seguida na semana ${w + 1}`))
+  }
+}
+const cal1 = runAppsScript()
+const t2027 = cal1.context.sorteiaTabela2026_(NFC, AFC, {}, 2026, 2027)
+check('tabela 2027: 14 semanas, 5 jogos, todos jogam; 2x divisão, 1x outra divisão, semana 14 = mesma posição; sem revanche seguida', () => confereTabela(t2027, NFC, AFC))
+// Histórico: a tabela de 2027 inteira como se fosse do ano anterior → a de 2028 tem que fugir dela
+const hist = {}
+t2027.semanas.forEach((jogos, w) => jogos.forEach(([x, y]) => { hist[`${w + 1}|${[x, y].sort().join(' x ')}`] = 2027 }))
+const t2028 = cal1.context.sorteiaTabela2026_(NFC, AFC, hist, 2027, 2028)
+const repetiu = t2028.semanas.slice(0, 13).reduce((n, jogos, w) => n + jogos.filter(([x, y]) => hist[`${w + 1}|${[x, y].sort().join(' x ')}`]).length, 0)
+console.log(`  (2028 contra 2027: ${repetiu} confronto(s) na mesma semana, das semanas 1 a 13)`)
+check('ano seguinte evita repetir o confronto na mesma semana', () => { confereTabela(t2028, NFC, AFC); assert.ok(repetiu <= 3, `${repetiu} repetidos`) })
+
+// Com o Sleeper de 2025 (divisões e campanhas reais) e a planilha simulada
+const gen = runAppsScript()
+;[14, 15, 16, 17].forEach(w => gen.context.__importa(w))
+gen.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B'], [2025, 1, 'Howmuch', 'Moneyball']]))
+const rg = gen.context.geraCalendarioProximaTemporada2026_()
+check('geraCalendarioProximaTemporada: 2026 na CALENDAR pelas divisões e campanhas do Sleeper de 2025', () => {
+  assert.ok(rg.ok, rg.texto)
+  const d = gen.sheets.get('CALENDAR').data
+  assert.deepEqual(d[1], [2025, 1, 'Howmuch', 'Moneyball'])
+  const novas = d.filter(r => r[0] === 2026)
+  assert.equal(novas.length, 70)
+  const semanas = Array.from({ length: 14 }, (_, w) => novas.filter(r => r[1] === w + 1).map(r => [r[2], r[3]]))
+  const rosters25 = load('rosters.json'), lg = load('league.json')
+  const div = k => rosters25.filter(r => r.settings.division === k).sort((x, y) => (y.settings.wins - x.settings.wins) || (y.settings.fpts - x.settings.fpts)).map(r => NAMES[r.roster_id])
+  confereTabela({ semanas }, div(1), div(2))
+  assert.match(rg.texto, new RegExp(lg.metadata.division_1 || 'Divisão 1'))
+  assert.equal(gen.props.get('CALENDARIO_GERADO_2026'), '1')
+})
+console.log('  ' + rg.texto.split('\n').slice(0, 4).join('\n  '))
+
+// Temporada com tabela gerada: a CALENDAR mantém a nossa e avisa o que o Sleeper tem diferente
+const cmp = runAppsScript({ extra: p => (/^\/league\/\d+\/matchups\/([1-9]|1[0-3])$/.test(p) ? [] : /^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+cmp.props.set('CALENDARIO_GERADO_2025', '1')
+cmp.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B'],
+  [2025, 14, 'Howmuch', 'Moneyball'], [2025, 14, 'Peytao da Massa', 'Pequers Verde'], [2025, 14, 'Patrolao Squad', 'OldBrady'], [2025, 14, 'Rincao Settlers', 'Ocupa e Resiste'], [2025, 14, 'H-Lera do Mahl', 'I am Megatron']]))
+cmp.context.__week = 17
+cmp.context.atualizaCalendario()
+check('tabela gerada: a CALENDAR mantém a nossa semana 14 e manda e-mail com a diferença do Sleeper', () => {
+  const d = cmp.sheets.get('CALENDAR').data.filter(r => r[1] === 14).map(r => [r[2], r[3]].sort().join(' x ')).sort()
+  assert.ok(d.includes('Rincao Settlers x Ocupa e Resiste'.split(' x ').sort().join(' x ')))
+  assert.ok(cmp.mails.some(m => /ajustar os confrontos de 2025/.test(m.subject) && /Semana 14/.test(m.body)))
+  assert.ok(cmp.sheets.get('CALENDAR').data.some(r => r[1] === 17), 'playoffs do Sleeper deveriam entrar')
+})
+cmp.context.atualizaCalendario()
+check('a mesma diferença não gera e-mail de novo', () => assert.equal(cmp.mails.filter(m => /ajustar/.test(m.subject)).length, 1))
+
+console.log('\n12) Season Recap e Draft Recap (Gemini simulado)')
+const iaRun = runAppsScript({ realConfig: false, files: ['recap-temporada.gs'], extra: p => (/^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+vm.runInContext(`
+  var __chamadas = [];
+  var GEMINI_RESERVA_LONGA_MS = 150000;
+  function recapConfig_() { return { site: 'https://site', token: '' } }
+  function fetchDossie_(cfg, params) { __chamadas.push(params); return 'DOSSIE ' + params.mode + ' ' + params.season }
+  function loreTexto_(cfg, times) { return '\\nLORE ' + times.length + ' times' }
+  function pautaItens_(cfg, produto) { return [{ instrucao: 'pauta de ' + produto }] }
+  function pautaTexto_(itens) { return '\\nPAUTA ' + itens.map(function (i) { return i.instrucao }).join(';') }
+  function chamaGemini_(cfg, sistema, texto) { __chamadas.push({ texto: texto }); return { texto: '\\u0060\\u0060\\u0060markdown\\n# Titulo\\n\\n' + Array(400).fill('palavra').join(' ') + '\\n\\u0060\\u0060\\u0060', modelo: 'gemini-teste' } }
+`, iaRun.context)
+;[14, 15, 16, 17].forEach(w => iaRun.context.__importa(w))
+const sr = iaRun.context.geraSeasonRecap_(2025, { manual: true })
+const gfa = iaRun.sheets.get('GAME_FACTS_ALL').data
+const iRec = gfa[0].indexOf('Season_Recap')
+check('Season Recap: dossiê mode=season, LORE com os 10 times, PAUTA "temporada"; grava na final do campeão', () => {
+  assert.ok(sr.ok, sr.texto)
+  assert.ok(iRec > 0, 'coluna Season_Recap não criada')
+  const linha = gfa.find(r => r[0] === 2025 && r[9] === 'Tapitas Bowl' && r[6] === 'W')
+  assert.equal(linha[2], 'H-Lera do Mahl')
+  assert.ok(String(linha[iRec]).startsWith('palavra'), 'título ou cerca de código não foram limpos')
+  assert.equal(gfa.slice(1).filter(r => String(r[iRec] || '').trim()).length, 1)
+  const chamada = JSON.parse(JSON.stringify(vm.runInContext('__chamadas', iaRun.context)))
+  assert.deepEqual(chamada[0], { season: '2025', mode: 'season' })
+  assert.match(chamada[1].texto, /LORE 10 times/)
+  assert.match(chamada[1].texto, /pauta de temporada/)
+})
+check('Season Recap já escrito não é refeito', () => {
+  assert.equal(iaRun.context.seasonRecapPendente_(2025), false)
+  const de = iaRun.context.geraSeasonRecap_(2025, { manual: true })
+  assert.match(de.texto, /já tem Season Recap/)
+})
+iaRun.sheets.set('DRAFT_BOARD', makeSheet('DRAFT_BOARD', [['Season', 'Round', 'Pick', 'Team', 'Player', 'Position', 'Tag_Ok'], [2025, 1, 1, 'Patrolao Squad', 'Bijan Robinson', 'RB', '']]))
+iaRun.sheets.set('DRAFT_NOTES', makeSheet('DRAFT_NOTES', [['Season', 'Note'], [2024, 'velho']]))
+check('Draft Recap pendente quando o draft está na DRAFT_BOARD e a DRAFT_NOTES não tem o ano', () => assert.equal(iaRun.context.draftRecapPendente_(2025), true))
+const dr = iaRun.context.geraDraftRecap_(2025, { manual: true })
+check('Draft Recap: dossiê mode=draft, PAUTA "draft"; linha nova na DRAFT_NOTES', () => {
+  assert.ok(dr.ok, dr.texto)
+  const notas = iaRun.sheets.get('DRAFT_NOTES').data
+  assert.deepEqual(notas[1], [2024, 'velho'])
+  assert.equal(notas[2][0], 2025)
+  assert.ok(notas[2][1].startsWith('palavra'))
+  const chamada = JSON.parse(JSON.stringify(vm.runInContext('__chamadas', iaRun.context)))
+  assert.deepEqual(chamada[2], { season: '2025', mode: 'draft' })
+  assert.match(chamada[3].texto, /pauta de draft/)
+  assert.equal(iaRun.context.draftRecapPendente_(2025), false)
+})
+
+console.log('\n13) Fotos do Draft Day pelo Google Drive')
+const fotos = runAppsScript({ realConfig: false, files: ['DraftImport.gs'], extra: p => (/^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+const iter = arr => { let i = 0; return { hasNext: () => i < arr.length, next: () => arr[i++] } }
+const arquivo = (id, name, mime = 'image/jpeg') => ({ getId: () => id, getName: () => name, getMimeType: () => mime, compartilhado: false, setSharing() { this.compartilhado = true } })
+const ano2025 = [arquivo('f10', 'foto10.jpg'), arquivo('f2', 'foto2.jpg'), arquivo('doc', 'lista.pdf', 'application/pdf')]
+const pastas = [{ getName: () => '2025', getFiles: () => iter(ano2025) }, { getName: () => 'outra', getFiles: () => iter([]) }]
+fotos.context.DriveApp = { Access: { ANYONE_WITH_LINK: 'x' }, Permission: { VIEW: 'v' }, getFoldersByName: () => iter([{ getFolders: () => iter(pastas) }]) }
+const s1 = fotos.context.sincronizaFotosDoDraft_()
+const fa = () => fotos.sheets.get('DRAFT_FOTOS').data
+check('fotos da pasta 2025 entram na DRAFT_FOTOS em ordem de nome (2 antes de 10), visíveis por link; PDF fica de fora', () => {
+  assert.equal(s1.novas, 2)
+  assert.deepEqual(fa().slice(1).map(r => [r[0], r[1], r[2], r[4]]), [[2025, 'foto2.jpg', '/api/pr-photo/f2', 1], [2025, 'foto10.jpg', '/api/pr-photo/f10', 2]])
+  assert.ok(ano2025[0].compartilhado && ano2025[1].compartilhado && !ano2025[2].compartilhado)
+})
+fa()[1][3] = 'Legenda escrita na mão'
+ano2025.splice(0, 1)
+ano2025.push(arquivo('f3', 'foto3.jpg'))
+const s2 = fotos.context.sincronizaFotosDoDraft_()
+check('foto apagada do Drive sai da aba; foto nova entra no fim; legenda escrita fica', () => {
+  assert.deepEqual([s2.novas, s2.removidas], [1, 1])
+  assert.deepEqual(fa().slice(1).map(r => r[1]), ['foto2.jpg', 'foto3.jpg'])
+  assert.equal(fa()[1][3], 'Legenda escrita na mão')
+})
+
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
 process.exit(failures ? 1 : 0)

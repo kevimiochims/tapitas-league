@@ -197,6 +197,8 @@ function produtoPauta_(v) {
   if (/^(note|notes|nota|verbete|pr|powerranking|powerrankings)$/.test(p)) return 'note'
   if (/^(materia|materiadarodada|recapsemanal|news|noticia)$/.test(p)) return 'materia'
   if (/^(meme|charge|memedasemana)$/.test(p)) return 'meme'
+  if (/^(temporada|season|seasonrecap|recapdatemporada|retrospectiva)$/.test(p)) return 'temporada'
+  if (/^(draft|draftrecap|recapdodraft)$/.test(p)) return 'draft'
   return p
 }
 
