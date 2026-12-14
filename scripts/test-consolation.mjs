@@ -448,7 +448,7 @@ const fetchesAntes = auto.fetched.length
 auto.context.tarefasDaTemporada2026_()
 check('na execução seguinte não refaz nada (draft já gravado, cache em dia)', () => {
   assert.equal(auto.sheets.get('DRAFT_BOARD').data.length, 4)
-  assert.ok(!auto.fetched.slice(fetchesAntes).some(p => p === '/players/nfl' || p.endsWith('/drafts')))
+  assert.ok(!auto.fetched.slice(fetchesAntes).some(p => p === '/players/nfl' || p.startsWith('/draft/')))
 })
 const tuesday = runAppsScript({ realConfig: true, files: ['DraftImport.gs'], dia: '2', extra: seasonApi('drafting', extraRookie()) })
 tuesday.context.tarefasDaTemporada2026_()
@@ -696,6 +696,53 @@ check('foto apagada do Drive sai da aba; foto nova entra no fim; legenda escrita
   assert.deepEqual([s2.novas, s2.removidas], [1, 1])
   assert.deepEqual(fa().slice(1).map(r => r[1]), ['foto2.jpg', 'foto3.jpg'])
   assert.equal(fa()[1][3], 'Legenda escrita na mão')
+})
+
+console.log('\n14) Draft importado na hora em que termina')
+const scriptApp = () => {
+  const triggers = []
+  return {
+    triggers,
+    getProjectTriggers: () => triggers,
+    deleteTrigger: t => triggers.splice(triggers.indexOf(t), 1),
+    newTrigger: h => ({ timeBased: () => ({ at: d => ({ create: () => { const t = { getHandlerFunction: () => h, at: d.getTime() }; triggers.push(t); return t } }) }) }),
+  }
+}
+// Liga de 2026 renovada a partir da de 2025, com o draft marcado / rolando / terminado
+const draftLive = (status, start) => p => {
+  if (p === `/league/${LEAGUE_2026}/drafts`) return [{ draft_id: 'd2026', season: '2026', status, start_time: start }]
+  return draftApi(status)(p)
+}
+const renovada = status => p => (p === '/user/757475260454010880/leagues/nfl/2026' ? load('owner_leagues_2026.json').map(l => ({ ...l, status })) : undefined)
+const comLiga = (ligaStatus, draftStatus, start) => p => renovada(ligaStatus)(p) ?? draftLive(draftStatus, start)(p)
+const daqui2h = Date.now() + 2 * 3600 * 1000
+const marcado = runAppsScript({ realConfig: true, files: ['DraftImport.gs'], extra: comLiga('pre_draft', 'pre_draft', daqui2h) })
+marcado.context.ScriptApp = scriptApp()
+marcado.context.agendaAcompanhamentoDoDraft_(vm.runInContext('ligaAtualSleeper2026_()', marcado.context))
+check('draft marcado no Sleeper: gatilho de uma vez para meia hora depois do início', () => {
+  const t = marcado.context.ScriptApp.triggers
+  assert.equal(t.length, 1)
+  assert.equal(t[0].getHandlerFunction(), 'acompanhaDraft')
+  assert.equal(t[0].at, daqui2h + 30 * 60 * 1000)
+})
+const rolando = runAppsScript({ realConfig: true, files: ['DraftImport.gs'], extra: comLiga('drafting', 'drafting', Date.now() - 3600 * 1000) })
+rolando.context.ScriptApp = scriptApp()
+rolando.context.acompanhaDraft()
+check('draft rolando: confere de novo em 10 min e ainda não grava nada', () => {
+  const t = rolando.context.ScriptApp.triggers
+  assert.equal(t.length, 1)
+  assert.ok(Math.abs(t[0].at - (Date.now() + 10 * 60 * 1000)) < 5000)
+  assert.equal(rolando.sheets.get('DRAFT_BOARD'), undefined)
+})
+const terminou = runAppsScript({ realConfig: true, files: ['DraftImport.gs'], extra: comLiga('in_season', 'complete', Date.now() - 4 * 3600 * 1000) })
+terminou.context.ScriptApp = scriptApp()
+terminou.props.set('SLEEPER_LIGA_ATUAL', JSON.stringify({ id: LEAGUE_2025, season: 2025, em: Date.now() }))
+terminou.context.acompanhaDraft()
+check('draft terminou: troca para a liga nova na hora, grava a DRAFT_BOARD de 2026 e apaga o gatilho', () => {
+  assert.equal(terminou.sheets.get('DRAFT_BOARD').data.length, 4)
+  assert.equal(terminou.sheets.get('DRAFT_BOARD').data[1][0], 2026)
+  assert.equal(terminou.context.ScriptApp.triggers.length, 0)
+  assert.ok(terminou.mails.some(m => /draft de 2026 importado/.test(m.subject)))
 })
 
 console.log(failures ? `\n✖ ${failures} verificação(ões) falharam\n` : '\n✔ Tudo certo\n')
