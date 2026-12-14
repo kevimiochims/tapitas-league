@@ -314,7 +314,9 @@ function atualizaCalendario() {
     if (iT >= 0) r[iT] = x.tipo;
     return r;
   });
-  const tudo = [header].concat(outras, novas);
+  // Sempre em ordem de temporada e semana (a tabela do ano seguinte é gravada
+  // antes das semanas 15 a 17 do ano atual)
+  const tudo = [header].concat(ordenaCalendario2026_(outras.concat(novas), iS, iW));
   sh.getRange(1, 1, Math.max(values.length, tudo.length), header.length).clearContent();
   sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
   PropertiesService.getScriptProperties().setProperty('CALENDARIO_ATUALIZADO_EM', String(Date.now()));
@@ -345,6 +347,11 @@ const DIVISOES_PADRAO_2026 = {
   NFC: ['OldBrady', 'Pequers Verde', 'Rincao Settlers', 'Patrolao Squad', 'Peytao da Massa'],
   AFC: ['Howmuch', 'I am Megatron', 'Ocupa e Resiste', 'H-Lera do Mahl', 'Moneyball'],
 };
+
+function ordenaCalendario2026_(linhas, iS, iW) {
+  const n = v => parseInt(String(v).replace(/[^0-9]/g, '')) || 0;
+  return linhas.map((r, k) => ({ r, k })).sort((a, b) => n(a.r[iS]) - n(b.r[iS]) || n(a.r[iW]) - n(b.r[iW]) || a.k - b.k).map(x => x.r);
+}
 
 function geraCalendarioProximaTemporada() {
   const r = geraCalendarioProximaTemporada2026_();
@@ -419,7 +426,9 @@ function geraCalendarioProximaTemporada2026_() {
     if (iT >= 0) r[iT] = 'Reg Season';
     novas.push(r);
   }));
-  const tudo = [header].concat(outras, novas);
+  // Sempre em ordem de temporada e semana (a tabela do ano seguinte é gravada
+  // antes das semanas 15 a 17 do ano atual)
+  const tudo = [header].concat(ordenaCalendario2026_(outras.concat(novas), iS, iW));
   sh.getRange(1, 1, Math.max(values.length, tudo.length), header.length).clearContent();
   sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
   const props = PropertiesService.getScriptProperties();
