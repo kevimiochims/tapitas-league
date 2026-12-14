@@ -569,7 +569,9 @@ const confereTabela = (t, a, b) => {
     const esperado = div(x, y) ? 2 : (a.indexOf(x) >= 0 ? a.indexOf(x) === b.indexOf(y) : b.indexOf(x) === a.indexOf(y)) ? 2 : 1
     assert.equal(vezes[k] || 0, esperado, `${k}: ${vezes[k] || 0} jogo(s), esperado ${esperado}`)
   }))
-  assert.deepEqual(t.semanas[13].map(j => j.join(' x ')), a.map((x, i) => `${x} x ${b[i]}`))
+  // A rodada da mesma posição (1º x 1º, 2º x 2º...) existe, em alguma semana
+  const posicao = a.map((x, i) => [x, b[i]].sort().join(' x ')).sort().join('|')
+  assert.ok(t.semanas.some(jogos => jogos.map(j => [...j].sort().join(' x ')).sort().join('|') === posicao), 'falta a rodada 1º x 1º, 2º x 2º...')
   // Nunca o mesmo confronto em semanas seguidas
   for (let w = 1; w < 14; w++) {
     const antes = new Set(t.semanas[w - 1].map(j => [...j].sort().join(' x ')))
@@ -578,13 +580,13 @@ const confereTabela = (t, a, b) => {
 }
 const cal1 = runAppsScript()
 const t2027 = cal1.context.sorteiaTabela2026_(NFC, AFC, {}, 2026, 2027)
-check('tabela 2027: 14 semanas, 5 jogos, todos jogam; 2x divisão, 1x outra divisão, semana 14 = mesma posição; sem revanche seguida', () => confereTabela(t2027, NFC, AFC))
+check('tabela 2027: 14 semanas, 5 jogos, todos jogam; 2x divisão, 1x outra divisão, uma rodada da mesma posição; sem revanche seguida', () => confereTabela(t2027, NFC, AFC))
 // Histórico: a tabela de 2027 inteira como se fosse do ano anterior → a de 2028 tem que fugir dela
 const hist = {}
 t2027.semanas.forEach((jogos, w) => jogos.forEach(([x, y]) => { hist[`${w + 1}|${[x, y].sort().join(' x ')}`] = 2027 }))
 const t2028 = cal1.context.sorteiaTabela2026_(NFC, AFC, hist, 2027, 2028)
-const repetiu = t2028.semanas.slice(0, 13).reduce((n, jogos, w) => n + jogos.filter(([x, y]) => hist[`${w + 1}|${[x, y].sort().join(' x ')}`]).length, 0)
-console.log(`  (2028 contra 2027: ${repetiu} confronto(s) na mesma semana, das semanas 1 a 13)`)
+const repetiu = t2028.semanas.reduce((n, jogos, w) => n + jogos.filter(([x, y]) => hist[`${w + 1}|${[x, y].sort().join(' x ')}`]).length, 0)
+console.log(`  (2028 contra 2027: ${repetiu} confronto(s) na mesma semana)`)
 check('ano seguinte evita repetir o confronto na mesma semana', () => { confereTabela(t2028, NFC, AFC); assert.ok(repetiu <= 3, `${repetiu} repetidos`) })
 
 // Com o Sleeper de 2025 (divisões e campanhas reais) e a planilha simulada
