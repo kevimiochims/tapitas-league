@@ -78,7 +78,8 @@ ESCOLHA UMA história engraçada da rodada (ou duas, se combinarem): o lanterna,
 maior goleada, quem perdeu fazendo muitos pontos, quem venceu jogando mal, o
 "bagre" da semana (titular que zerou ou quase), a briga pelo Unicórnio, uma
 sequência de derrotas, uma trade que deu errado. Use SÓ fatos do dossiê; não
-invente números. A LORE (piadas internas do grupo) é ótima aqui, respeitando a
+invente números. Respeite o MOMENTO DA TEMPORADA do dossiê (última rodada da
+temporada regular, playoffs, consolação, Unicórnio Bowl). A LORE (piadas internas do grupo) é ótima aqui, respeitando a
 época e os itens "Proibido". Zoação leve, de amigos: nada de ofensa pesada.
 
 A CHARGE: descreva UMA cena simples, em INGLÊS, para um desenhista que não sabe

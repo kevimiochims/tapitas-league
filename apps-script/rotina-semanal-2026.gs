@@ -244,6 +244,28 @@ function tarefasDaTemporada2026_() {
 // se sabe quem joga).
 // Sozinha a cada 12 h na temporada; na mão: atualizaCalendario().
 // =============================================================================
+// Aba CALENDAR com as colunas Season | Week | Team A | Team B | GameStage |
+// GameType (as duas últimas entram sozinhas se faltarem). GameStage: Reg
+// Season, Playoffs ou Consolation. GameType: Reg Season, Wild Card, Conf
+// Finals, 5th Place, 3rd Place, Tapitas Bowl, 7th Place, Consolation Bracket,
+// 8th Place ou Unicórnio.
+function abaCalendario2026_(ss) {
+  let sh = ss.getSheetByName('CALENDAR');
+  if (!sh) { sh = ss.insertSheet('CALENDAR'); sh.getRange(1, 1, 1, 4).setValues([['Season', 'Week', 'Team A', 'Team B']]); }
+  const header = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(h => String(h || '').trim().toLowerCase());
+  const faltam = ['GameStage', 'GameType'].filter(k => header.indexOf(k.toLowerCase()) < 0);
+  if (faltam.length) {
+    const ultima = header.reduce((n, h, i) => (h ? i + 1 : n), 0);
+    sh.getRange(1, ultima + 1, 1, faltam.length).setValues([faltam]).setFontWeight('bold');
+  }
+  return sh;
+}
+
+function faseDoJogo2026_(week, tipo) {
+  if (Number(week) <= CONFIG_2026.LAST_REG_SEASON_WEEK || !tipo || tipo === 'Reg Season') return 'Reg Season';
+  return ['7th Place', 'Consolation Bracket', '8th Place', 'Unicórnio'].indexOf(tipo) >= 0 ? 'Consolation' : 'Playoffs';
+}
+
 function atualizaCalendario() {
   const ano = CONFIG_2026.YEAR;
   // Antes de o Sleeper fechar a semana anterior, os confrontos de playoff que
@@ -271,12 +293,11 @@ function atualizaCalendario() {
     });
   }
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName('CALENDAR');
-  if (!sh) { sh = ss.insertSheet('CALENDAR'); sh.getRange(1, 1, 1, 4).setValues([['Season', 'Week', 'Team A', 'Team B']]); }
+  const sh = abaCalendario2026_(ss);
   const values = sh.getDataRange().getValues();
   const header = values[0].map(h => String(h || '').trim());
   const col = k => header.findIndex(h => h.toLowerCase() === k.toLowerCase());
-  const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType');
+  const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType'), iG = col('GameStage');
   if (iS < 0 || iW < 0 || iA < 0 || iB < 0) { Logger.log('[CALENDAR] ✖ A aba CALENDAR precisa das colunas Season, Week, Team A e Team B.'); return; }
 
   // Temporada regular com tabela gerada pela regra da liga (geraCalendarioProximaTemporada):
@@ -307,11 +328,19 @@ function atualizaCalendario() {
     linhas.splice(0, linhas.length, ...nossa.concat(linhas.filter(x => x.w > CONFIG_2026.LAST_REG_SEASON_WEEK)));
   }
   if (!linhas.length) { Logger.log(`[CALENDAR] O Sleeper não devolveu confrontos de ${ano}.`); return; }
-  const outras = values.slice(1).filter(r => parseInt(r[iS]) !== ano && r.some(c => c !== ''));
+  const outras = values.slice(1).filter(r => parseInt(r[iS]) !== ano && r.some(c => c !== '')).map(r => {
+    // Linhas antigas sem a fase: temporada regular
+    if (Number(r[iW]) <= CONFIG_2026.LAST_REG_SEASON_WEEK) {
+      if (iG >= 0 && !r[iG]) r[iG] = 'Reg Season';
+      if (iT >= 0 && !r[iT]) r[iT] = 'Reg Season';
+    }
+    return r;
+  });
   const novas = linhas.map(x => {
     const r = header.map(() => '');
     r[iS] = x.ano; r[iW] = x.w; r[iA] = x.a; r[iB] = x.b;
     if (iT >= 0) r[iT] = x.tipo;
+    if (iG >= 0) r[iG] = faseDoJogo2026_(x.w, x.tipo);
     return r;
   });
   // Sempre em ordem de temporada e semana (a tabela do ano seguinte é gravada
@@ -411,12 +440,11 @@ function geraCalendarioProximaTemporada2026_() {
   if (!tabela) return { ok: false, texto: 'não consegui montar a tabela (regra impossível com essas divisões)' };
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
-  let sh = ss.getSheetByName('CALENDAR');
-  if (!sh) { sh = ss.insertSheet('CALENDAR'); sh.getRange(1, 1, 1, 4).setValues([['Season', 'Week', 'Team A', 'Team B']]); }
+  const sh = abaCalendario2026_(ss);
   const values = sh.getDataRange().getValues();
   const header = values[0].map(h => String(h || '').trim());
   const col = k => header.findIndex(h => h.toLowerCase() === k.toLowerCase());
-  const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType');
+  const iS = col('Season'), iW = col('Week'), iA = col('Team A'), iB = col('Team B'), iT = col('GameType'), iG = col('GameStage');
   if (iS < 0 || iW < 0 || iA < 0 || iB < 0) return { ok: false, texto: 'a aba CALENDAR precisa das colunas Season, Week, Team A e Team B' };
   const outras = values.slice(1).filter(r => parseInt(r[iS]) !== proximo && r.some(c => c !== ''));
   const novas = [];
@@ -424,6 +452,7 @@ function geraCalendarioProximaTemporada2026_() {
     const r = header.map(() => '');
     r[iS] = proximo; r[iW] = k + 1; r[iA] = a; r[iB] = b;
     if (iT >= 0) r[iT] = 'Reg Season';
+    if (iG >= 0) r[iG] = 'Reg Season';
     novas.push(r);
   }));
   // Sempre em ordem de temporada e semana (a tabela do ano seguinte é gravada
@@ -1598,7 +1627,7 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId, trocas) {
   if (plano && plano.erro) throw new Error(`consolação da semana ${week}: ${plano.erro}`);
   const jogos = jogosDaSemana2026_(data, plano);
 
-  jogos.forEach(({ game, gameType }) => {
+  jogos.forEach(({ game, gameType, gameStage }) => {
     if (game.length !== 2) return;
 
     const buildTeam = (original) => {
@@ -1654,7 +1683,7 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId, trocas) {
     const tB = buildTeam(game[1]);
     const matchKey = [tA.teamName, tB.teamName].sort().join("_vs_");
     matchupsInWeek[matchKey] = gameType
-      ? { teamA: tA, teamB: tB, matchupId: null, gameStage: 'Consolation', gameType }
+      ? { teamA: tA, teamB: tB, matchupId: null, gameStage: gameStage || 'Consolation', gameType }
       : { teamA: tA, teamB: tB, matchupId: game[0].matchup_id };
   });
 
@@ -1666,6 +1695,14 @@ function scrapeSleeperWeekData2026(week, playerDict, leagueId, trocas) {
 // saem e entram os da regra (o Sleeper pontua todo mundo, mesmo sem jogo).
 function jogosDaSemana2026_(data, plano) {
   const naConsolacao = new Set(plano ? plano.seeds : []);
+  const porRoster = {};
+  data.forEach(e => { porRoster[String(e.roster_id)] = e; });
+  // Playoffs pelo chaveamento oficial (o matchup_id pode estar provisório)
+  if (plano && plano.playoffs && plano.playoffs.length) {
+    const jogos = plano.playoffs.map(j => ({ game: j.teams.map(id => porRoster[id]).filter(Boolean), gameType: j.gameType, gameStage: 'Playoffs' }));
+    plano.jogos.forEach(j => jogos.push({ game: j.teams.map(id => porRoster[id]).filter(Boolean), gameType: j.gameType }));
+    return jogos;
+  }
   const porMid = {};
   data.forEach(entry => {
     const mid = entry.matchup_id;
@@ -1677,8 +1714,6 @@ function jogosDaSemana2026_(data, plano) {
     .filter(game => !game.some(e => naConsolacao.has(String(e.roster_id))))
     .map(game => ({ game, gameType: null }));
   if (plano) {
-    const porRoster = {};
-    data.forEach(e => { porRoster[String(e.roster_id)] = e; });
     plano.jogos.forEach(j => {
       const game = j.teams.map(id => porRoster[id]).filter(Boolean);
       jogos.push({ game, gameType: j.gameType });
@@ -1801,9 +1836,30 @@ function montaPlanoConsolacao2026_(week, leagueId) {
   }
   const jogos = jogosConsolacao2026_(s.seeds, rodada, pontos);
   if (!jogos) return avisaErroConsolacao2026_(ano, week, 'faltou o resultado de algum jogo anterior da consolação');
+  // Playoffs: os jogos do chaveamento oficial do Sleeper (winners_bracket). Os
+  // confrontos da semana (matchups) podem continuar com a tabela provisória
+  // por um ou dois dias depois do fim da temporada regular.
+  const playoffs = jogosDoChaveamento2026_(leagueId, rodada + 1);
   Logger.log(`[CONSOLAÇÃO] ${ano} semana ${week} (seeds 7–10: ${s.seeds.map(nomeDoRoster2026_).join(', ')}; ${s.origem}): ` +
     jogos.map(j => `${j.gameType}: ${j.teams.map(nomeDoRoster2026_).join(' x ')}`).join('; '));
-  return { ano, seeds: s.seeds, jogos };
+  return { ano, seeds: s.seeds, jogos, playoffs };
+}
+
+// Jogos de uma rodada do chaveamento dos playoffs (1 = Wild Card, 2 = Conf
+// Finals e 5th Place, 3 = Tapitas Bowl e 3rd Place), só os com os dois times
+// definidos. [] se o Sleeper não responder.
+function jogosDoChaveamento2026_(leagueId, rodada) {
+  const bracket = fetchSleeper2026(`/league/${leagueId}/winners_bracket`) || [];
+  return bracket
+    .filter(m => Number(m.r) === rodada && m.t1 != null && m.t2 != null)
+    .map(m => {
+      const p = Number(m.p) || 0;
+      const gameType = rodada === 1 ? 'Wild Card'
+        : rodada === 2 ? (p === 5 ? '5th Place' : 'Conf Finals')
+        : (p === 1 ? 'Tapitas Bowl' : p === 3 ? '3rd Place' : p === 5 ? '5th Place' : null);
+      return gameType ? { teams: [String(m.t1), String(m.t2)], gameType, gameStage: 'Playoffs' } : null;
+    })
+    .filter(Boolean);
 }
 
 const nomeDoRoster2026_ = id => SLEEPER_TEAM_MAP_2026[id] || `Team_${id}`;

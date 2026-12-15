@@ -478,7 +478,7 @@ fim.context.atualizaCalendario()
 const cal = fim.sheets.get('CALENDAR').data
 const calW = w => cal.filter(r => r[0] === 2025 && r[1] === w).map(r => [r[2], r[3]].sort().join(' x ')).sort()
 check('CALENDAR: semanas 14 a 17 de 2025 pelo Sleeper, consolação pela regra, outras temporadas mantidas', () => {
-  assert.deepEqual(cal[1], [2024, 1, 'Howmuch', 'Moneyball'])
+  assert.deepEqual(cal[1], [2024, 1, 'Howmuch', 'Moneyball', 'Reg Season', 'Reg Season'])
   assert.ok(!cal.some(r => r[2] === 'velho'))
   assert.equal(calW(14).length, 5)
   assert.equal(calW(15).length, 4)
@@ -522,8 +522,31 @@ check(`Tag_Ok de 2025: ${esperadoSim} "sim" (terminaram no elenco de quem drafto
   assert.equal(db.find(r => r[0] === 2024)[6], '')
 })
 
-check('CALENDAR mantém só as colunas que a aba já tinha', () => {
-  assert.ok(cal.every(r => r.length === 4), `linha com ${Math.max(...cal.map(r => r.length))} colunas`)
+check('CALENDAR ganha as colunas GameStage e GameType (fase e tipo de cada jogo)', () => {
+  assert.deepEqual(cal[0], ['Season', 'Week', 'Team A', 'Team B', 'GameStage', 'GameType'])
+  assert.ok(cal.every(r => r.length === 6), `linha com ${Math.min(...cal.map(r => r.length))} colunas`)
+  const tipo = (w, a) => cal.find(r => r[0] === 2025 && r[1] === w && (r[2] === a || r[3] === a))
+  assert.deepEqual(tipo(14, 'Howmuch').slice(4), ['Reg Season', 'Reg Season'])
+  assert.ok(cal.filter(r => r[0] === 2025 && r[1] === 15 && r[5] === 'Wild Card').every(r => r[4] === 'Playoffs'))
+  assert.equal(cal.filter(r => r[0] === 2025 && r[1] === 15 && r[5] === 'Wild Card').length, 2)
+  assert.deepEqual(cal.filter(r => r[0] === 2025 && r[1] === 15 && r[4] === 'Consolation').map(r => r[5]).sort(), ['7th Place', 'Consolation Bracket'])
+  assert.deepEqual(cal.filter(r => r[0] === 2025 && r[1] === 17).map(r => r[5]).sort(), ['3rd Place', 'Tapitas Bowl', 'Unicórnio'])
+})
+
+// Logo depois da semana 14 o Sleeper ainda mostra na semana 15 os confrontos
+// provisórios (matchup_id da tabela regular); o chaveamento oficial já está
+// certo. Os jogos de playoff têm que sair do chaveamento.
+const m15 = load('matchups_15.json')
+const novoMid = { 10: 1, 5: 1, 3: 2, 8: 2, 1: 3, 2: 3, 4: 4, 7: 4, 6: 5, 9: 5 }
+const provisoria = runAppsScript({ extra: p => (/^\/league\/\d+\/matchups\/15$/.test(p) ? m15.map(e => ({ ...e, matchup_id: novoMid[e.roster_id] })) : /^\/league\/\d+\/matchups\/([1-9]|1[0-3]|1[6-7])$/.test(p) ? [] : /^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+;[14].forEach(w => provisoria.context.__importa(w))
+provisoria.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B']]))
+provisoria.context.atualizaCalendario()
+check('CALENDAR com a semana 15 provisória no Sleeper: Wild Card pelo chaveamento oficial', () => {
+  const d = provisoria.sheets.get('CALENDAR').data
+  const wc = d.filter(r => r[0] === 2025 && r[1] === 15 && r[5] === 'Wild Card').map(r => [r[2], r[3]].sort().join(' x ')).sort()
+  const esperado = bracket.filter(m => m.r === 1).map(m => [NAMES[m.t1], NAMES[m.t2]].sort().join(' x ')).sort()
+  assert.deepEqual(wc, esperado)
 })
 fim.context.__week = 15
 fim.sheets.get('CALENDAR').data.splice(0)
@@ -599,8 +622,9 @@ const rg = gen.context.geraCalendarioProximaTemporada2026_()
 check('geraCalendarioProximaTemporada: 2026 na CALENDAR pelas divisões e campanhas do Sleeper de 2025', () => {
   assert.ok(rg.ok, rg.texto)
   const d = gen.sheets.get('CALENDAR').data
-  assert.deepEqual(d[1], [2025, 1, 'Howmuch', 'Moneyball'])
+  assert.deepEqual(d[1].slice(0, 4), [2025, 1, 'Howmuch', 'Moneyball'])
   const novas = d.filter(r => r[0] === 2026)
+  assert.ok(novas.every(r => r[4] === 'Reg Season' && r[5] === 'Reg Season'))
   assert.equal(novas.length, 70)
   const semanas = Array.from({ length: 14 }, (_, w) => novas.filter(r => r[1] === w + 1).map(r => [r[2], r[3]]))
   const rosters25 = load('rosters.json'), lg = load('league.json')
