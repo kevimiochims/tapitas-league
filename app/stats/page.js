@@ -612,7 +612,7 @@ function StatsPageContent() {
   // visible. Matchup grouping is used only to keep a selected side on the
   // left; it never deduplicates the two source rows.
   const gameFactTeams = useMemo(() => {
-    return gamesData
+    const rows = gamesData
       .map((g, sourceIndex) => {
         const season = String(g?.Season || '').trim()
         const week = String(g?.Week || '').trim()
@@ -662,6 +662,12 @@ function StatsPageContent() {
         }
       })
       .filter(Boolean)
+    // Week high (HS): a maior pontuação da semana entre todos os times que
+    // jogaram, calculada pelos pontos (empate: os dois). A coluna
+    // Weekly_High_Scorer da planilha não é preenchida pela importação do Sleeper.
+    const top = new Map()
+    rows.forEach(r => { const k = `${r.season}|${r.week}`; if (r.pf > (top.get(k) ?? -Infinity)) top.set(k, r.pf) })
+    return rows.map(r => ({ ...r, isHS: r.pf > 0 && r.pf === top.get(`${r.season}|${r.week}`) }))
   }, [gamesData])
 
   const gameFactMatchups = useMemo(() => {
@@ -698,6 +704,21 @@ function StatsPageContent() {
       }
     })
   }, [gameFactTeams])
+
+  // Week highs por time com os filtros de temporada, semana e fase (sem o de
+  // time, para comparar todos)
+  const hsCounts = useMemo(() => {
+    const count = {}
+    gameFactTeams.forEach(r => {
+      if (!r.isHS) return
+      if (gfSeason.length && !gfSeason.some(x => normalizeString(x) === normalizeString(r.season))) return
+      if (gfWeek.length && !(String(r.week).match(/\d+/g) || []).some(w => gfWeek.includes(w))) return
+      if (gfStage.length && !gfStage.some(x => normalizeString(x) === normalizeString(r.stage))) return
+      if (!gfIncludeDoubleWeeks && String(r.week).includes('-')) return
+      count[r.team] = (count[r.team] || 0) + 1
+    })
+    return Object.entries(count).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+  }, [gameFactTeams, gfSeason, gfWeek, gfStage, gfIncludeDoubleWeeks])
 
   const gameFactFilterOptions = useMemo(() => {
     const seasons = [...new Set(gameFactTeams.map(r => r.season))]
@@ -760,10 +781,7 @@ function StatsPageContent() {
         return false
       }
 
-      if (gfHS.length > 0) {
-        const isHS = normalizeString(row.weeklyHighScorer) === normalizeString(row.team)
-        if (!matchesAny(gfHS, isHS ? 'HS' : '')) return false
-      }
+      if (gfHS.length > 0 && !row.isHS) return false
 
       if (!matchesAny(gfResult, row.result)) return false
 
@@ -1227,7 +1245,23 @@ function StatsPageContent() {
             {multi(gfWeek, setGfWeek, gameFactFilterOptions.weeks, 'Week', w => `Week ${w}`)}
             <ToggleChip active={gfInclude200Plus} onClick={() => setGfInclude200Plus(v => !v)}>200+ pts</ToggleChip>
             <ToggleChip active={!gfIncludeDoubleWeeks} onClick={() => setGfIncludeDoubleWeeks(v => !v)}>Hide double weeks</ToggleChip>
+            <ToggleChip active={gfHS.length > 0} onClick={() => setGfHS(gfHS.length ? [] : ['HS'])}>Week high only</ToggleChip>
           </FilterBar>
+          {/* Com o filtro de week high: quantas vezes cada time foi o maior da semana (com os outros filtros, ex.: a temporada) */}
+          {gfHS.length > 0 && !loading && hsCounts.length > 0 && (
+            <div className="border-b border-[#EEF0F2] px-3 py-2.5 lg:px-4">
+              <div className="mb-1.5 text-[11px] font-medium text-[#6B7280]">Week highs by team{gfSeason.length ? ` · ${gfSeason.join(', ')}` : ' · all seasons'}{gfStage.length ? ` · ${gfStage.join(', ')}` : ''}</div>
+              <div className="flex flex-wrap gap-1.5">
+                {hsCounts.map(([team, n]) => (
+                  <button key={team} type="button" onClick={() => setGfTeam(gfTeam.length === 1 && gfTeam[0] === team ? [] : [team])} className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-[12px] transition-colors ${gfTeam.includes(team) ? 'border-[#02275F] bg-[#EEF3FF] text-[#02275F]' : 'border-[#E6E8EB] bg-white text-[#111] hover:border-[#02275F]'}`}>
+                    <TeamLogo name={team} size={16} />
+                    <span className="max-w-[140px] truncate">{team}</span>
+                    <span className="font-bold tabular-nums">{n}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {loading ? <LoadingState /> : (
             <div className="overflow-hidden rounded-b-xl">
               <StableHeight resetKey={`games|${filteredGameFacts.length}`}>
@@ -1259,7 +1293,7 @@ function StatsPageContent() {
                     </thead>
                     <tbody>
                       {pagedGameFacts.map(row => {
-                        const isHS = row.weeklyHighScorer && normalizeString(row.weeklyHighScorer) === normalizeString(row.team)
+                        const isHS = row.isHS
                         return (
                           <tr key={row.id} onClick={() => handleGameFactClick(row)} title="Open matchup" className="cursor-pointer border-b border-[#F1F2F4] transition-colors hover:bg-[#F7F8FA]">
                             <td className="whitespace-nowrap px-3 py-2.5 text-[13px] font-semibold text-[#111] lg:px-4">{row.season}</td>
