@@ -134,6 +134,7 @@ function processaPedidosDePost() {
     lock.releaseLock()
   }
   if (!pedido) return
+  if (pedido.tipo === 'charge') return processaChargeNova_(pedido)
   // O Google corta a execução em 6 min sem aviso (o Gemini às vezes leva 3).
   // Por isso o pedido fica anotado como "em andamento" e um gatilho de
   // conferência, 7 min depois, manda o e-mail se esta execução não mandou.
@@ -143,7 +144,7 @@ function processaPedidosDePost() {
   PropertiesService.getScriptProperties().setProperty(POSTS_ANDAMENTO_PROP, JSON.stringify(pedido))
   ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(7 * 60 * 1000).create()
   try {
-    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge, pedido.slug, pedido.tamanho) : geraMemeLivre_(pedido.assunto, pedido.imagem, pedido.slug, pedido.tamanho))
+    const r = comNovaTentativa_(() => pedido.tipo === 'noticia' ? geraNoticiaLivre_(pedido.assunto, pedido.imagem, pedido.charge, pedido.slug, pedido.tamanho, pedido.cena) : geraMemeLivre_(pedido.assunto, pedido.imagem, pedido.slug, pedido.tamanho, pedido.cena))
     pedido.titulo = r && r.titulo
     avisaPostPronto_(pedido)
   } catch (e) {
@@ -190,6 +191,11 @@ function conferePedidoDePost() {
   // Outro pedido da fila ainda está rodando: confere de novo quando ele estourar o limite
   const falta = (pedido.inicio || 0) + 6.5 * 60 * 1000 - Date.now()
   if (falta > 0) { ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(Math.max(60 * 1000, falta)).create(); return }
+  if (pedido.tipo === 'charge') {
+    PropertiesService.getScriptProperties().deleteProperty(POSTS_ANDAMENTO_PROP)
+    estadoPedido_(pedido.id, { desenhando: false, aviso: 'A charge nova demorou demais e o Google cortou. Tente de novo.' })
+    return
+  }
   if (slugsDaAba_(MATERIA_ABA_TESTE).has(pedido.slug)) avisaPostPronto_(pedido)
   else avisaPostFalhou_(pedido, 'o Google cortou a execução por tempo (passou de 6 minutos; o Gemini ou a Cloudflare demoraram demais)')
 }
@@ -244,10 +250,10 @@ function menuPublicarPrevias() {
 // -----------------------------------------------------------------------------
 // Geração
 // -----------------------------------------------------------------------------
-function geraMemeLivre_(assunto, imagem, slug, tamanho) {
+function geraMemeLivre_(assunto, imagem, slug, tamanho, cena) {
   const { season, week } = ultimaRodadaFechada_()
   if (!season) throw new Error('não achei nenhuma rodada fechada na GAME_FACTS_ALL')
-  return geraMeme_(season, week, true, { assunto, imagem, slug: slug || `teste-meme-livre-${carimboPost_()}`, tamanho: faixaDeTamanho_(tamanho) })
+  return geraMeme_(season, week, true, { assunto, imagem, slug: slug || `teste-meme-livre-${carimboPost_()}`, tamanho: faixaDeTamanho_(tamanho), cena: String(cena || '').trim() })
 }
 
 // Pedido extra quando a notícia leva charge: a cena vem na mesma resposta
@@ -262,7 +268,7 @@ desenhista que não sabe nada de fantasy football:
     e nenhum objeto que costuma ter escrita (placas, cartazes, papéis, telas).
 `
 
-function geraNoticiaLivre_(assunto, imagem, charge, slugPedido, tamanho) {
+function geraNoticiaLivre_(assunto, imagem, charge, slugPedido, tamanho, cenaPedida) {
   const cfg = recapConfig_()
   const { season, week } = ultimaRodadaFechada_()
   const dossie = season ? buscaTexto_(`${cfg.site}/api/recap/context?season=${encodeURIComponent(season)}&week=${encodeURIComponent(week)}&mode=week${cfg.token ? `&token=${encodeURIComponent(cfg.token)}` : ''}`) : ''
@@ -274,6 +280,7 @@ function geraNoticiaLivre_(assunto, imagem, charge, slugPedido, tamanho) {
     '',
     dossie ? `## CONTEXTO: DOSSIÊ DA ÚLTIMA RODADA (${season}, semana ${week})\n${dossie}` : '',
     season ? loreTexto_(cfg, times, season, week) : '',
+    charge && !capa && cenaPedida ? `\n## CHARGE PEDIDA PELO EDITOR (a cena tem que mostrar isto; adapte com os mascotes)\n${String(cenaPedida).trim()}` : '',
     charge && !capa ? `\n## MASCOTES (para a cena da charge; copie a descrição em inglês)\n${Object.keys(MEME_MASCOTES).map(t => `- ${t}: ${MEME_MASCOTES[t]}`).join('\n')}` : '',
   ].join('\n')
   const instrucoes = NOTICIA_INSTRUCOES.replace('{{TAMANHO}}', `de ${faixaDeTamanho_(tamanho) || '250 a 600 palavras'}`) + (charge && !capa ? NOTICIA_PEDIDO_CHARGE : '')
@@ -343,6 +350,7 @@ function publicaPostsLivres_(filtro) {
 }
 
 function escolheImagem_(celula, indice) {
+  if (Number(indice) < 0) return ''
   const imagens = String(celula || '').split('|').map(x => x.trim()).filter(Boolean)
   return imagens[Math.min(Math.max(Number(indice) || 0, 0), Math.max(imagens.length - 1, 0))] || ''
 }
@@ -415,6 +423,9 @@ function doPost(e) {
     if (dados.acao === 'status') return respostaJson_(statusDoPedido_(dados.id))
     if (dados.acao === 'publicar') return respostaJson_(publicaPedidoDoSite_(dados))
     if (dados.acao === 'descartar') return respostaJson_(descartaPedidoDoSite_(dados.id))
+    if (dados.acao === 'foto') return respostaJson_(fotoDoSite_(dados))
+    if (dados.acao === 'editar') return respostaJson_(editaPedidoDoSite_(dados))
+    if (dados.acao === 'novaCharge') return respostaJson_(pedeChargeNova_(dados))
     return respostaJson_({ erro: 'ação desconhecida' })
   } catch (err) {
     Logger.log(`[SITE] ${dados.acao}: ${err && err.stack || err}`)
@@ -428,13 +439,7 @@ function pedidoDoSite_(d) {
   if (tipo === 'noticia' && !assunto) throw new Error('escreva o assunto da notícia')
   let imagem = String(d.imagem || '').trim().slice(0, 1000)
   if (imagem && !/^https?:\/\//i.test(imagem)) throw new Error('o link da imagem precisa começar com http')
-  if (d.arquivo && d.arquivo.base64) {
-    const tipoArquivo = String(d.arquivo.tipo || 'image/jpeg')
-    if (!/^image\//.test(tipoArquivo)) throw new Error('mande só imagem (foto ou GIF)')
-    const site = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || '').replace(/\/+$/, '')
-    const blob = Utilities.newBlob(Utilities.base64Decode(d.arquivo.base64), tipoArquivo, `site-${carimboPost_()}-${String(d.arquivo.nome || 'foto').replace(/[^\w.-]+/g, '_').slice(0, 60)}`)
-    imagem = salvaImagemMeme_(blob, site)
-  }
+  if (d.arquivo && d.arquivo.base64) imagem = salvaArquivoDoSite_(d.arquivo)
   const charge = !imagem && (tipo === 'meme' || !!d.charge)
   const id = Utilities.getUuid().replace(/-/g, '').slice(0, 8)
   const nome = String(d.nome || '').trim().slice(0, 40)
@@ -442,7 +447,8 @@ function pedidoDoSite_(d) {
   if (tipo === 'proprio') return postProprio_(d, id, nome, imagem)
   estadoPedido_(id, { estado: 'fila', tipo, nome, criado: Date.now() })
   const tamanho = TAMANHOS_POST[d.tamanho] ? d.tamanho : ''
-  enfileiraPost_({ tipo, assunto, imagem, charge, id, nome, tamanho, origem: 'site' })
+  const cena = charge ? String(d.cena || '').trim().slice(0, 1000) : ''
+  enfileiraPost_({ tipo, assunto, imagem, charge, id, nome, tamanho, cena, origem: 'site' })
   return { id }
 }
 
@@ -465,6 +471,8 @@ function statusDoPedido_(id) {
     r.autor = st.tipo === 'proprio' ? st.nome || MATERIA_AUTOR : st.nome ? `${MATERIA_AUTOR} · pauta de ${st.nome}` : MATERIA_AUTOR
   }
   if (st.estado === 'publicado') r.link = st.link || ''
+  r.desenhando = !!st.desenhando
+  r.aviso = st.aviso || ''
   return r
 }
 
@@ -529,4 +537,124 @@ function postProprio_(d, id, nome, imagem) {
   }, true)
   estadoPedido_(id, { estado: 'pronto', tipo: 'proprio', nome, slug, titulo, criado: Date.now() })
   return Object.assign({ id }, statusDoPedido_(id))
+}
+
+// Foto mandada pelo site (base64): vai para a pasta das charges no Drive e
+// vira um link do site
+function salvaArquivoDoSite_(arquivo) {
+  const tipoArquivo = String(arquivo.tipo || 'image/jpeg')
+  if (!/^image\//.test(tipoArquivo)) throw new Error('mande só imagem (foto ou GIF)')
+  const site = (PropertiesService.getScriptProperties().getProperty('SITE_URL') || '').replace(/\/+$/, '')
+  const blob = Utilities.newBlob(Utilities.base64Decode(arquivo.base64), tipoArquivo, `site-${carimboPost_()}-${String(arquivo.nome || 'foto').replace(/[^\w.-]+/g, '_').slice(0, 60)}`)
+  return salvaImagemMeme_(blob, site)
+}
+
+// Foto para o meio do texto ou para a capa: arquivo enviado ou link (Drive,
+// GIF, imagem da internet). Devolve { url } para o site usar.
+function fotoDoSite_(d) {
+  if (d.arquivo && d.arquivo.base64) return { url: salvaArquivoDoSite_(d.arquivo) }
+  const link = String(d.imagem || '').trim()
+  if (!/^https?:\/\//i.test(link)) throw new Error('o link da imagem precisa começar com http')
+  const url = imagemParaSite_(link, `site-${carimboPost_()}`)
+  if (!url) throw new Error('não consegui usar esse link (use o link do arquivo da imagem, não o da página)')
+  return { url }
+}
+
+// Edição da prévia pelo site: título, linha fina, texto e a lista de imagens
+// (a ordem é a das opções de capa)
+function editaPedidoDoSite_(d) {
+  const st = estadoPedido_(String(d.id || ''))
+  if (!st) throw new Error('pedido não encontrado')
+  if (st.estado !== 'pronto') throw new Error('só dá para editar uma prévia pronta')
+  const linha = linhaDoTeste_(st.slug)
+  if (!linha) throw new Error('não achei a prévia na MATERIAS_TESTE')
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MATERIA_ABA_TESTE)
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(x => semAcento_(String(x).trim()))
+  const col = k => head.findIndex(x => MATERIA_COLUNAS[k].map(semAcento_).includes(x))
+  const grava = (k, v) => { if (col(k) >= 0) sh.getRange(linha.linha, col(k) + 1).setValue(v) }
+  if (d.titulo !== undefined) {
+    const titulo = String(d.titulo || '').trim().slice(0, 200)
+    if (!titulo) throw new Error('o título não pode ficar vazio')
+    grava('title', titulo)
+    estadoPedido_(d.id, { titulo })
+  }
+  if (d.subtitulo !== undefined) grava('subtitle', String(d.subtitulo || '').trim().slice(0, 300))
+  if (d.conteudo !== undefined) {
+    const conteudo = String(d.conteudo || '').trim().slice(0, 20000)
+    if (!conteudo) throw new Error('o texto não pode ficar vazio')
+    grava('content', conteudo)
+  }
+  if (Array.isArray(d.imagens)) {
+    if (st.desenhando) throw new Error('espere a charge nova ficar pronta para mexer nas imagens')
+    grava('imageUrl', d.imagens.map(x => String(x || '').trim()).filter(x => /^https?:\/\//.test(x)).slice(0, 10).join('|'))
+  }
+  SpreadsheetApp.flush()
+  return statusDoPedido_(d.id)
+}
+
+// Outra charge para a prévia: entra na fila; quando fica pronta, as duas
+// versões novas aparecem como opções de capa (as antigas continuam)
+function pedeChargeNova_(d) {
+  const st = estadoPedido_(String(d.id || ''))
+  if (!st) throw new Error('pedido não encontrado')
+  if (st.estado !== 'pronto') throw new Error('só dá para pedir charge para uma prévia pronta')
+  if (st.desenhando) throw new Error('já tem uma charge sendo desenhada')
+  estadoPedido_(d.id, { desenhando: true, aviso: '' })
+  enfileiraPost_({ tipo: 'charge', id: d.id, slug: st.slug, cena: String(d.cena || '').trim().slice(0, 1000), origem: 'site' })
+  return statusDoPedido_(d.id)
+}
+
+const CHARGE_INSTRUCOES = `
+Você é o chargista da Tapitas News (fantasy football entre amigos). A partir do
+POST abaixo (e do pedido do editor, quando houver), descreva UMA cena de charge
+em INGLÊS, para um desenhista que não sabe nada de fantasy football:
+  - no máximo 2 personagens, escolhidos entre os MASCOTES (copie a descrição
+    deles exatamente, sem citar o nome do time);
+  - uma ação clara e engraçada que conte a piada sozinha;
+  - cenário simples; nada de texto, placar, número ou palavra escrita na cena,
+    e nenhum objeto que costuma ter escrita (placas, cartazes, papéis, telas).
+Se o editor pediu uma cena, ela manda: adapte com os mascotes.
+RESPOSTA: só um JSON, sem texto em volta: {"cena": "the scene in English, 2 to 4 sentences"}
+`
+
+function processaChargeNova_(pedido) {
+  pedido.inicio = Date.now()
+  const props = PropertiesService.getScriptProperties()
+  props.setProperty(POSTS_ANDAMENTO_PROP, JSON.stringify(pedido))
+  ScriptApp.newTrigger(POSTS_CONFERE_HANDLER).timeBased().after(7 * 60 * 1000).create()
+  try {
+    const linha = linhaDoTeste_(pedido.slug)
+    if (!linha) throw new Error('a prévia não está mais na MATERIAS_TESTE')
+    const cfg = recapConfig_()
+    const mascotes = Object.keys(MEME_MASCOTES).map(t => `- ${t}: ${MEME_MASCOTES[t]}`).join('\n')
+    const texto = [
+      pedido.cena ? `## PEDIDO DO EDITOR PARA A CHARGE\n${pedido.cena}` : '',
+      `## POST\n${linha.title}\n\n${String(linha.content || '').slice(0, 6000)}`,
+      `## MASCOTES\n${mascotes}`,
+    ].filter(Boolean).join('\n\n')
+    const { texto: resposta } = chamaGemini_(cfg, CHARGE_INSTRUCOES, texto)
+    const j = String(resposta || '')
+    const cena = (() => { try { return String(JSON.parse(j.slice(j.indexOf('{'), j.lastIndexOf('}') + 1)).cena || '').trim() } catch (e) { return '' } })()
+    if (!cena) throw new Error('o Gemini não mandou a cena')
+    const enquadramentos = [' Wide shot showing the whole scene.', ' Close-up on the characters\' faces and reactions.']
+    const novas = []
+    enquadramentos.forEach((e, i) => {
+      const blob = desenhaCharge_(MEME_ESTILO + cena + e + MEME_SEM_TEXTO)
+      if (blob) novas.push(salvaImagemMeme_(blob.setName(`${pedido.slug}-nova-${carimboPost_()}-${i + 1}.jpg`), cfg.site))
+    })
+    if (!novas.length) throw new Error('a Cloudflare não devolveu nenhuma imagem')
+    const atual = linhaDoTeste_(pedido.slug)
+    const antigas = String(atual && atual.imageUrl || '').split('|').map(x => x.trim()).filter(Boolean)
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(MATERIA_ABA_TESTE)
+    const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(x => semAcento_(String(x).trim()))
+    const c = head.findIndex(x => MATERIA_COLUNAS.imageUrl.map(semAcento_).includes(x))
+    sh.getRange(atual.linha, c + 1).setValue(novas.concat(antigas).slice(0, 10).join('|'))
+    Logger.log(`[POST] Charge nova para ${pedido.slug}: ${cena}`)
+    estadoPedido_(pedido.id, { desenhando: false, aviso: '' })
+  } catch (e) {
+    Logger.log(`[POST] Não consegui desenhar a charge nova: ${e && e.stack || e}`)
+    estadoPedido_(pedido.id, { desenhando: false, aviso: `Não consegui desenhar a charge nova: ${e && e.message || e}. Tente de novo mais tarde.` })
+  } finally {
+    props.deleteProperty(POSTS_ANDAMENTO_PROP)
+  }
 }

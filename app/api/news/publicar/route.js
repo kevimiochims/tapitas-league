@@ -6,7 +6,7 @@
 //   POSTS_TOKEN       token que o Apps Script confere (criaTokenDoSite)
 //   POSTS_SENHA       senha da liga, digitada por quem quer publicar
 
-const ACOES = new Set(['pedir', 'status', 'publicar', 'descartar'])
+const ACOES = new Set(['pedir', 'status', 'publicar', 'descartar', 'foto', 'editar', 'novaCharge'])
 const MAX_FOTO = 3.5 * 1024 * 1024 // base64; a Vercel aceita até 4,5 MB por pedido
 
 export async function POST(request) {
@@ -45,6 +45,9 @@ export async function POST(request) {
     subtitulo: dados.subtitulo,
     categoria: dados.categoria,
     tamanho: dados.tamanho,
+    cena: dados.cena,
+    conteudo: dados.conteudo,
+    imagens: dados.imagens,
   }
   try {
     // O Apps Script responde com um redirecionamento; o fetch segue sozinho
