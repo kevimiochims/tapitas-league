@@ -738,6 +738,18 @@ function refazTextosDaSemana(season, week, comRecaps) {
   automacaoIADaSemana()
 }
 
+// Para rodar direto pelo botão Executar (ele não aceita argumentos): refaz
+// a última rodada fechada (com ou sem os recaps dos jogos)
+function refazTextosDaUltimaRodada() {
+  const { season, week } = ultimaRodadaFechada_()
+  refazTextosDaSemana(season, week, false)
+}
+
+function refazTextosDaUltimaRodadaComRecaps() {
+  const { season, week } = ultimaRodadaFechada_()
+  refazTextosDaSemana(season, week, true)
+}
+
 // Nome antigo: se ainda houver gatilho chamando esta função, ela faz o mesmo
 function completarRecapsDaSemana() {
   automacaoIADaSemana()
