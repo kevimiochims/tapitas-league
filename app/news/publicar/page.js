@@ -3,15 +3,18 @@
 // Gerador de meme e notícia da Tapitas News: a pessoa escreve o assunto,
 // escolhe a imagem (foto dela, charge da IA ou nada), a planilha gera a
 // prévia (Gemini + Cloudflare, 2 a 6 min) e daqui mesmo dá para escolher a
-// charge e publicar ou descartar. Em "Escrever eu mesmo" o texto da pessoa
-// vai sem IA, direto para a prévia. Rota: /api/news/publicar.
+// charge e publicar ou descartar. Em "Eu escrevo" o texto da pessoa vai sem
+// IA, direto para a prévia, com fotos no meio do texto. Na prévia dá para
+// editar o texto, trocar a capa por uma foto, ficar sem capa ou pedir outra
+// charge. Rota: /api/news/publicar.
 
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ExternalLink, ImagePlus, Loader2, Sparkles } from 'lucide-react'
+import { ChevronLeft, ExternalLink, ImageOff, ImagePlus, Link2, Loader2, Pencil, Sparkles } from 'lucide-react'
 import { CardShell, PageBar, PageShell, Segmented, Tag } from '../../components/ui'
 import NewsMedia from '../../components/NewsMedia'
 import NewsMarkdown from '../../components/NewsMarkdown'
+import EditorTexto from './EditorTexto'
 
 const SENHA_KEY = 'tapitas-posts-senha'
 const NOME_KEY = 'tapitas-posts-nome'
@@ -77,7 +80,13 @@ export default function PublicarPage() {
   const [erro, setErro] = useState('')
   const [pedido, setPedido] = useState(null) // { id, ...status }
   const [escolhida, setEscolhida] = useState(0)
+  const [cena, setCena] = useState('')
+  const [editando, setEditando] = useState(false)
+  const [edicao, setEdicao] = useState({ titulo: '', subtitulo: '', conteudo: '' })
+  const [cenaNova, setCenaNova] = useState('')
+  const [subindoCapa, setSubindoCapa] = useState(false)
   const inputFoto = useRef(null)
+  const inputCapa = useRef(null)
 
   // localStorage só existe no navegador: lê depois de montar
   useEffect(() => {
@@ -93,19 +102,23 @@ export default function PublicarPage() {
     setTipo(t)
     setTamanho(t === 'noticia' ? 'longo' : 'curto')
     if (t === 'meme' && modoImagem === 'nenhuma') setModoImagem('charge')
-    if (t === 'proprio' && modoImagem === 'charge') setModoImagem('foto')
+    if (t === 'proprio' && modoImagem === 'charge') setModoImagem('nenhuma')
   }
   const proprio = tipo === 'proprio'
 
   // Acompanha o pedido até ficar pronto (ou dar erro)
   const ativo = pedido && ['fila', 'gerando'].includes(pedido.estado)
+  const desenhando = pedido?.estado === 'pronto' && pedido.desenhando
   useEffect(() => {
-    if (!pedido?.id || !ativo || !senha) return
+    if (!pedido?.id || !(ativo || desenhando) || !senha) return
     let parado = false
     const confere = async () => {
       try {
         const st = await chama({ acao: 'status', id: pedido.id, senha })
-        if (!parado) setPedido(p => ({ ...p, ...st }))
+        if (parado) return
+        // Charge nova pronta: as versões novas entram no começo da lista
+        if (desenhando && !st.desenhando && (st.imagens?.length || 0) > (pedido.imagens?.length || 0)) setEscolhida(0)
+        setPedido(p => ({ ...p, ...st }))
       } catch (e) {
         if (!parado && /não encontrado/.test(e.message)) { grava(PEDIDO_KEY, ''); setPedido(null) }
       }
@@ -113,7 +126,8 @@ export default function PublicarPage() {
     confere()
     const t = setInterval(confere, POLL_MS)
     return () => { parado = true; clearInterval(t) }
-  }, [pedido?.id, ativo, senha])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pedido?.id, ativo, desenhando, senha])
 
   async function envia(e) {
     e.preventDefault()
@@ -140,6 +154,7 @@ export default function PublicarPage() {
         charge: modoImagem === 'charge',
         imagem: modoImagem === 'link' ? link.trim() : '',
         arquivo: modoImagem === 'foto' ? await preparaFoto(arquivo) : null,
+        cena: modoImagem === 'charge' ? cena.trim() : '',
       })
       grava(PEDIDO_KEY, r.id)
       setEscolhida(0)
@@ -165,8 +180,69 @@ export default function PublicarPage() {
     }
   }
 
+  // Foto (arquivo ou link) → url pública, pela planilha
+  async function enviaFoto(entrada) {
+    if (!senha) throw new Error('Digite a senha da liga (no fim do formulário) antes de pôr fotos.')
+    const r = typeof entrada === 'string'
+      ? await chama({ acao: 'foto', imagem: entrada, senha })
+      : await chama({ acao: 'foto', arquivo: await preparaFoto(entrada), senha })
+    return r.url
+  }
+
+  function abreEdicao() {
+    setEdicao({ titulo: pedido.titulo || '', subtitulo: pedido.subtitulo || '', conteudo: pedido.conteudo || '' })
+    setEditando(true)
+  }
+
+  async function salvaEdicao() {
+    setErro('')
+    setEnviando(true)
+    try {
+      const r = await chama({ acao: 'editar', id: pedido.id, senha, titulo: edicao.titulo, subtitulo: edicao.subtitulo, conteudo: edicao.conteudo })
+      setPedido(p => ({ ...p, ...r }))
+      setEditando(false)
+    } catch (err) {
+      setErro(err.message)
+    } finally {
+      setEnviando(false)
+    }
+  }
+
+  // Capa nova (foto do aparelho ou link): entra no começo das opções
+  async function novaCapa(entrada) {
+    setErro('')
+    setSubindoCapa(true)
+    try {
+      const url = await enviaFoto(entrada)
+      const r = await chama({ acao: 'editar', id: pedido.id, senha, imagens: [url, ...(pedido.imagens || [])] })
+      setPedido(p => ({ ...p, ...r }))
+      setEscolhida(0)
+    } catch (err) {
+      setErro(err.message)
+    } finally {
+      setSubindoCapa(false)
+      if (inputCapa.current) inputCapa.current.value = ''
+    }
+  }
+
+  async function pedeCharge() {
+    setErro('')
+    setEnviando(true)
+    try {
+      const r = await chama({ acao: 'novaCharge', id: pedido.id, senha, cena: cenaNova.trim() })
+      setPedido(p => ({ ...p, ...r }))
+      setCenaNova('')
+    } catch (err) {
+      setErro(err.message)
+    } finally {
+      setEnviando(false)
+    }
+  }
+
   function novo() {
     grava(PEDIDO_KEY, '')
+    setEditando(false)
+    setCena('')
     setPedido(null)
     setAssunto('')
     setTitulo('')
@@ -192,41 +268,105 @@ export default function PublicarPage() {
         {pedido?.estado === 'pronto' ? (
           <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start lg:gap-4">
             {/* O post como vai aparecer no site */}
+            {editando ? (
+              <section className="mb-2 overflow-hidden rounded-xl bg-white">
+                <div className="bg-[#EEF3FF] px-4 py-2 text-[12px] font-semibold text-[#02275F] sm:px-8">Editando a prévia: as mudanças só valem quando você salvar.</div>
+                <div className="space-y-4 p-4 sm:px-8">
+                  <div>
+                    <Rotulo>Título</Rotulo>
+                    <input value={edicao.titulo} onChange={e => setEdicao(x => ({ ...x, titulo: e.target.value }))} maxLength={200} className={campo} />
+                  </div>
+                  <div>
+                    <Rotulo extra="opcional">Linha fina</Rotulo>
+                    <input value={edicao.subtitulo} onChange={e => setEdicao(x => ({ ...x, subtitulo: e.target.value }))} maxLength={300} className={campo} />
+                  </div>
+                  <div>
+                    <Rotulo>Texto</Rotulo>
+                    <EditorTexto value={edicao.conteudo} onChange={v => setEdicao(x => ({ ...x, conteudo: v }))} enviaFoto={enviaFoto} rows={16} />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" disabled={enviando} onClick={salvaEdicao} className={`${botao} bg-[#02275F] text-white hover:bg-[#011B45]`}>
+                      {enviando && <Loader2 className="h-4 w-4 animate-spin" />} Salvar alterações
+                    </button>
+                    <button type="button" disabled={enviando} onClick={() => setEditando(false)} className={`${botao} bg-[#F1F2F4] text-[#111] hover:bg-[#E6E8EB]`}>Cancelar</button>
+                  </div>
+                </div>
+              </section>
+            ) : (
             <article className="mb-2 overflow-hidden rounded-xl bg-white">
-              <div className="bg-[#FFF7E0] px-4 py-2 text-[12px] font-semibold text-[#8A6A00] sm:px-8">Prévia: ainda não está no site. {pedido.imagens?.length > 1 ? 'Escolha a imagem e publique' : 'Publique ou descarte'} <span className="lg:hidden">no fim da página</span><span className="hidden lg:inline">ao lado</span>.</div>
+              <div className="bg-[#FFF7E0] px-4 py-2 text-[12px] font-semibold text-[#8A6A00] sm:px-8">Prévia: ainda não está no site. Edite, escolha a capa e publique <span className="lg:hidden">no fim da página</span><span className="hidden lg:inline">ao lado</span>.</div>
               <div className="px-4 pb-4 pt-4 sm:px-8 sm:pt-6">
                 {pedido.categoria && <Tag tone="navy">{pedido.categoria}</Tag>}
                 <h1 className="mt-2 text-[26px] font-bold leading-tight tracking-tight text-[#111] sm:text-[34px]">{pedido.titulo}</h1>
                 {pedido.subtitulo && <p className="mt-3 text-[16px] leading-relaxed text-[#3F4757] sm:text-[18px]">{pedido.subtitulo}</p>}
                 {pedido.autor && <div className="mt-3 text-[13px] font-semibold text-[#111]">{pedido.autor}</div>}
               </div>
-              {pedido.imagens?.length > 0 && <NewsMedia url={pedido.imagens[Math.min(escolhida, pedido.imagens.length - 1)]} alt={pedido.titulo} />}
+              {escolhida >= 0 && pedido.imagens?.length > 0 && <NewsMedia url={pedido.imagens[Math.min(escolhida, pedido.imagens.length - 1)]} alt={pedido.titulo} />}
               <div className="px-4 py-6 text-[16px] sm:px-8 sm:py-8">
                 <NewsMarkdown content={pedido.conteudo} />
               </div>
             </article>
+            )}
 
             {/* Escolha da imagem e publicação */}
             <aside className="lg:sticky lg:top-4">
               <CardShell title="Prévia pronta" subtitle="Só vai para o site quando você publicar.">
+                <div className="space-y-3 p-4">
+                  <button type="button" disabled={enviando || editando || desenhando || subindoCapa} onClick={() => acao('publicar')} className={`${botao} w-full bg-[#D01F2D] text-white hover:bg-[#B01A26]`}>
+                    {enviando && !editando && <Loader2 className="h-4 w-4 animate-spin" />} Publicar na Tapitas News
+                  </button>
+                  {!editando && (
+                    <button type="button" disabled={enviando} onClick={abreEdicao} className={`${botao} w-full bg-[#02275F] text-white hover:bg-[#011B45]`}>
+                      <Pencil className="h-4 w-4" /> Editar título e texto
+                    </button>
+                  )}
+                  <button type="button" disabled={enviando || desenhando} onClick={() => acao('descartar')} className={`${botao} w-full bg-[#F1F2F4] text-[#111] hover:bg-[#E6E8EB]`}>Descartar</button>
+                </div>
+              </CardShell>
+
+              <CardShell title="Capa" subtitle={pedido.imagens?.length ? 'Toque na imagem que vai no topo do post.' : 'O post está sem imagem de capa.'}>
                 <div className="space-y-4 p-4">
-                  {pedido.imagens?.length > 1 && (
-                    <div>
-                      <Rotulo extra="toque para escolher">Qual imagem vai no post?</Rotulo>
-                      <div className="grid grid-cols-2 gap-2">
-                        {pedido.imagens.map((src, i) => (
-                          <button key={src} type="button" onClick={() => setEscolhida(i)} className={`overflow-hidden rounded-lg border-2 transition-colors ${escolhida === i ? 'border-[#D01F2D]' : 'border-transparent opacity-60 hover:opacity-100'}`}>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={src} alt={`Opção ${i + 1}`} className="aspect-square w-full bg-[#F1F2F4] object-cover" />
-                          </button>
-                        ))}
-                      </div>
+                  {pedido.imagens?.length > 0 && (
+                    <div className="grid grid-cols-2 gap-2">
+                      {pedido.imagens.map((src, i) => (
+                        <button key={src} type="button" onClick={() => setEscolhida(i)} className={`overflow-hidden rounded-lg border-2 transition-colors ${escolhida === i ? 'border-[#D01F2D]' : 'border-transparent opacity-60 hover:opacity-100'}`}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={src} alt={`Opção ${i + 1}`} className="aspect-square w-full bg-[#F1F2F4] object-cover" />
+                        </button>
+                      ))}
+                      {pedido.categoria !== 'Meme' && (
+                        <button type="button" onClick={() => setEscolhida(-1)} className={`flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border-2 bg-[#F6F7F9] text-[12px] font-semibold text-[#6B7280] transition-colors ${escolhida < 0 ? 'border-[#D01F2D]' : 'border-transparent hover:text-[#111]'}`}>
+                          <ImageOff className="h-5 w-5" /> Sem capa
+                        </button>
+                      )}
                     </div>
                   )}
-                  <button type="button" disabled={enviando} onClick={() => acao('publicar')} className={`${botao} w-full bg-[#D01F2D] text-white hover:bg-[#B01A26]`}>
-                    {enviando && <Loader2 className="h-4 w-4 animate-spin" />} Publicar na Tapitas News
-                  </button>
-                  <button type="button" disabled={enviando} onClick={() => acao('descartar')} className={`${botao} w-full bg-[#F1F2F4] text-[#111] hover:bg-[#E6E8EB]`}>Descartar</button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input ref={inputCapa} type="file" accept="image/*" className="hidden" onChange={e => e.target.files?.[0] && novaCapa(e.target.files[0])} />
+                    <button type="button" disabled={subindoCapa || desenhando} onClick={() => inputCapa.current?.click()} className={`${botao} h-9 border border-dashed border-[#C7CBD1] bg-white px-2 text-[#374151] hover:border-[#02275F]`}>
+                      {subindoCapa ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />} Minha foto
+                    </button>
+                    <button type="button" disabled={subindoCapa || desenhando} onClick={() => { const u = window.prompt('Link da foto ou do GIF (Drive também vale):'); if (u) novaCapa(u.trim()) }} className={`${botao} h-9 border border-dashed border-[#C7CBD1] bg-white px-2 text-[#374151] hover:border-[#02275F]`}>
+                      <Link2 className="h-4 w-4" /> Por link
+                    </button>
+                  </div>
+                  <div className="border-t border-[#EEF0F2] pt-3">
+                    {desenhando ? (
+                      <div className="flex items-start gap-2 text-[13px] text-[#374151]">
+                        <Loader2 className="mt-0.5 h-4 w-4 flex-shrink-0 animate-spin text-[#02275F]" />
+                        <span>Desenhando a charge nova (1 a 4 minutos). As duas versões aparecem aqui como opções de capa.</span>
+                      </div>
+                    ) : (
+                      <>
+                        <Rotulo extra="opcional">Gerar outra charge</Rotulo>
+                        <textarea value={cenaNova} onChange={e => setCenaNova(e.target.value)} rows={3} maxLength={1000} className={campo} placeholder="Como você imagina a charge? Ex.: o quarterback de testa grande chorando do lado de fora da festa dos playoffs. Em branco: a IA cria pela história do post." />
+                        <button type="button" disabled={enviando} onClick={pedeCharge} className={`${botao} mt-2 h-9 w-full bg-[#F1F2F4] text-[#111] hover:bg-[#E6E8EB]`}>
+                          <Sparkles className="h-4 w-4" /> Gerar outra charge
+                        </button>
+                      </>
+                    )}
+                    {pedido.aviso && !desenhando && <p className="mt-2 text-[12px] text-[#B01A26]">{pedido.aviso}</p>}
+                  </div>
                 </div>
               </CardShell>
             </aside>
@@ -289,15 +429,19 @@ export default function PublicarPage() {
                 )}
 
                 <div>
-                  <Rotulo extra={proprio ? 'aceita Markdown (## intertítulo, **negrito**)' : tipo === 'meme' ? 'opcional' : ''}>{proprio ? 'Texto' : tipo === 'meme' ? 'Qual é a piada?' : 'Qual é a notícia?'}</Rotulo>
+                  <Rotulo extra={proprio ? 'use os botões para formatar e pôr fotos no meio do texto' : tipo === 'meme' ? 'opcional' : ''}>{proprio ? 'Texto' : tipo === 'meme' ? 'Qual é a piada?' : 'Qual é a notícia?'}</Rotulo>
+                  {proprio ? (
+                    <EditorTexto value={assunto} onChange={setAssunto} enviaFoto={enviaFoto} placeholder="Escreva o post. Use a barra acima para negrito, intertítulos e fotos no meio do texto." />
+                  ) : (
                   <textarea
                     value={assunto}
                     onChange={e => setAssunto(e.target.value)}
-                    rows={proprio ? 12 : 6}
-                    maxLength={proprio ? 20000 : 6000}
+                    rows={6}
+                    maxLength={6000}
                     className={campo}
-                    placeholder={proprio ? 'Escreva o post. Para pôr uma foto ou GIF no meio do texto: ![legenda](link)' : tipo === 'meme' ? 'Conte o que aconteceu (pode colar uma notícia inteira). Em branco: a IA escolhe a história mais engraçada da última rodada.' : 'Conte o que aconteceu, com os detalhes. O que você escrever é tratado como verdade.'}
+                    placeholder={tipo === 'meme' ? 'Conte o que aconteceu (pode colar uma notícia inteira). Em branco: a IA escolhe a história mais engraçada da última rodada.' : 'Conte o que aconteceu, com os detalhes. O que você escrever é tratado como verdade.'}
                   />
+                  )}
                 </div>
 
                 {!proprio && (
@@ -308,7 +452,7 @@ export default function PublicarPage() {
                 )}
 
                 <div>
-                  <Rotulo>Imagem</Rotulo>
+                  <Rotulo extra={proprio ? 'a capa, no topo do post' : ''}>Imagem</Rotulo>
                   <Segmented
                     full
                     options={[...(proprio ? [] : [['charge', 'Charge da IA']]), ['foto', 'Minha foto'], ['link', 'Link'], ...(tipo !== 'meme' ? [['nenhuma', 'Sem imagem']] : [])]}
@@ -319,6 +463,9 @@ export default function PublicarPage() {
                     {modoImagem === 'charge' && <span className="inline-flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> A IA desenha duas versões com os mascotes da liga e você escolhe uma.</span>}
                     {modoImagem === 'nenhuma' && 'O post sai sem foto de capa.'}
                   </div>
+                  {modoImagem === 'charge' && (
+                    <textarea value={cena} onChange={e => setCena(e.target.value)} rows={2} maxLength={1000} className={`${campo} mt-2`} placeholder="Como você imagina a charge? (opcional) Ex.: o quarterback de testa grande chorando do lado de fora da festa dos playoffs." />
+                  )}
                   {modoImagem === 'foto' && (
                     <div className="mt-2">
                       <input ref={inputFoto} type="file" accept="image/*" className="hidden" onChange={e => setArquivo(e.target.files?.[0] || null)} />

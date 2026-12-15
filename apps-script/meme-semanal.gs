@@ -192,7 +192,7 @@ function publicaTestesMeme() {
 // Geração
 // -----------------------------------------------------------------------------
 
-// livre (opcional, posts sob demanda do menu Tapitas e do site): { assunto, imagem, slug, tamanho }
+// livre (opcional, posts sob demanda do menu Tapitas e do site): { assunto, imagem, slug, tamanho, cena }
 function geraMeme_(season, week, teste, livre) {
   const cfg = recapConfig_();
   Logger.log(`[MEME] ${teste ? 'TESTE ' : ''}${season} semana ${week}: montando o dossiê...`);
@@ -218,6 +218,7 @@ function geraMeme_(season, week, teste, livre) {
     dossie,
     loreTexto_(cfg, times, season, week),
     assunto.length ? `\n\n## ASSUNTO ESCOLHIDO PELO EDITOR (OBRIGATÓRIO: o meme é sobre isto, não escolha outra história; o que o editor afirma é verdade)\n${assunto.join('\n')}` : '',
+    livre && livre.cena && !imagemPauta ? `\n\n## CHARGE PEDIDA PELO EDITOR (a cena tem que mostrar isto; adapte com os mascotes)\n${livre.cena}` : '',
     imagemPauta ? '\n\nA IMAGEM DO MEME JÁ FOI ESCOLHIDA PELO EDITOR: no campo "cena" escreva só "editor". A legenda e o texto devem combinar com o assunto acima.' : '',
     `\n\n## MASCOTES (para a cena; copie a descrição em inglês)\n${mascotes}`,
   ].join('\n');
