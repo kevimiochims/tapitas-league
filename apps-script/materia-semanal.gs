@@ -73,6 +73,14 @@ Brasil, em Markdown, com 4 a 6 intertítulos "## " criativos. Roteiro:
   - de olho na próxima rodada (os confrontos e o que está em jogo, sem prever
     resultado como se fosse fato).
 Nos playoffs, na final e no jogo do Unicórnio, o texto gira em torno disso.
+MOMENTO DA TEMPORADA: o dossiê diz em que ponto da temporada estamos (quantas
+rodadas faltam, se esta foi a ÚLTIMA da temporada regular, os seeds, quem vai
+para os playoffs e para a consolação, os jogos da próxima semana). Siga isso à
+risca: na última rodada da temporada regular, a matéria é o FECHAMENTO da
+temporada regular (balanço, quem se classificou, quem ficou de fora, os
+confrontos do mata-mata e da consolação), nunca "a briga continua nas próximas
+semanas". Na consolação, lembre que 7º e 8º têm mais chances de escapar do
+Unicórnio Bowl do que 9º e 10º.
 
 NÃO SE REPITA: cada confronto é contado UMA vez, num único trecho. Um placar,
 uma pontuação de jogador ou um fato já citado não aparece de novo em outra

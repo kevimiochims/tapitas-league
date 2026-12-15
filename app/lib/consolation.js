@@ -20,8 +20,10 @@
 //   que o comissário colocar no app; o outro jogo do Sleeper é ignorado.
 // Empate: avança o time de seed melhor.
 //
-// Os playoffs não passam por aqui: confrontos e folgas são os do Sleeper; só
-// o nome do jogo sai do matchup_id (playoffGameType).
+// Os playoffs não passam por aqui: os confrontos saem do chaveamento oficial do
+// Sleeper (winners_bracket; ver getBracketGames em leagueSchedule.js), porque
+// os matchup_id da 1ª semana de playoff ficam provisórios por um ou dois dias.
+// playoffGameType (nome pelo matchup_id) só vale se o chaveamento faltar.
 //
 // A MESMA regra está no Apps Script (apps-script/rotina-semanal-2026.gs,
 // "CONSOLAÇÃO"). Mudou aqui, mude lá. scripts/test-consolation.mjs confere as

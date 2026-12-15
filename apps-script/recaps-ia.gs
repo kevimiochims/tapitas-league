@@ -93,6 +93,13 @@ Não recalcule nada e não use informação que não esteja no dossiê.
 - GANCHOS: lista dos fatos mais interessantes do jogo, do mais forte para o mais
   fraco. Escolha UM gancho principal (no máximo dois) e construa a história em
   volta dele. Ignore o resto sem culpa.
+- MOMENTO DA TEMPORADA: em que ponto da temporada estamos (rodadas que
+  faltam, se esta foi a ÚLTIMA da temporada regular, seeds, playoffs,
+  consolação e o que vem na próxima semana). Respeite sempre: na última rodada
+  da temporada regular, fale de fim de temporada regular e do mata-mata que
+  vem (quem se classificou, quem folga, quem cai na consolação), nunca como se
+  a temporada regular continuasse. No Power Ranking, a situação do time (seed,
+  folga, Wild Card, consolação, perto do Unicórnio) entra no verbete.
 - FRANQUIAS e CAMPEÕES: o histórico da liga só até esta semana. É a fonte oficial
   (substitui qualquer tabela de campeões do prompt). Use só se acrescentar algo.
 - LORE DA LIGA (quando vier): apelidos, piadas internas e rivalidades escritos
@@ -692,6 +699,43 @@ function instalaAutomacaoIA() {
   Logger.log(`[AUTO] ${apagados.length} gatilho(s) antigo(s) apagado(s): ${apagados.map(t => t.getHandlerFunction()).join(', ') || 'nenhum'}.`)
   Logger.log(`[AUTO] Criados: ${AUTO_HANDLER} toda terça às ${AUTO_HORA_SEMANAL}h e todo dia às ${AUTO_HORA_SEGURANCA}h e às ${AUTO_HORA_SEGURANCA_2}h (rede de segurança e conferência do placar no Sleeper).`)
   Logger.log('[AUTO] Gatilhos do projeto agora: ' + ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction()).join(', '))
+}
+
+// Refaz, com o dossiê de agora, os textos de IA de uma rodada: as notas do
+// Power Ranking, a matéria e o meme (e os recaps dos jogos, com comRecaps =
+// true). Apaga os textos antigos dessa rodada (publicados e prévias) e roda a
+// automação, que gera tudo de novo; se não couber numa execução, ela se agenda
+// sozinha. Ex.: refazTextosDaSemana('2026', '14')
+function refazTextosDaSemana(season, week, comRecaps) {
+  if (!season || !week) throw new Error('Informe a temporada e a semana, ex.: refazTextosDaSemana("2026", "14")')
+  const ss = SpreadsheetApp.getActiveSpreadsheet()
+  const sh = ss.getSheetByName('GAME_FACTS_ALL')
+  const values = sh.getDataRange().getValues()
+  const h = values[0].map(v => String(v).trim())
+  const iS = h.indexOf('Season'), iW = h.indexOf('Week'), iN = h.indexOf('Note'), iR = h.indexOf('Recap da Partida')
+  let notas = 0, recaps = 0
+  values.slice(1).forEach((r, k) => {
+    if (String(r[iS]).trim() !== String(season) || String(r[iW]).trim() !== String(week)) return
+    if (iN >= 0 && String(r[iN]).trim()) { sh.getRange(k + 2, iN + 1).clearContent(); notas++ }
+    if (comRecaps && iR >= 0 && String(r[iR]).trim()) { sh.getRange(k + 2, iR + 1).clearContent(); recaps++ }
+  })
+  // Matéria e meme da rodada, publicados e prévias
+  const slugs = typeof slugMateria_ === 'function'
+    ? [slugMateria_(season, week, false), slugMateria_(season, week, true)].concat(typeof slugMeme_ === 'function' ? [slugMeme_(season, week, false), slugMeme_(season, week, true)] : [])
+    : []
+  let posts = 0
+  ;[typeof MATERIA_ABA === 'string' ? MATERIA_ABA : '', typeof MATERIA_ABA_TESTE === 'string' ? MATERIA_ABA_TESTE : ''].filter(Boolean).forEach(nome => {
+    const aba = ss.getSheetByName(nome)
+    if (!aba || aba.getLastRow() < 2) return
+    const v = aba.getDataRange().getValues()
+    const i = v[0].map(x => semAcento_(String(x).trim())).indexOf('slug')
+    if (i < 0) return
+    for (let k = v.length - 1; k >= 1; k--) if (slugs.indexOf(String(v[k][i]).trim()) >= 0) { aba.deleteRow(k + 1); posts++ }
+  })
+  SpreadsheetApp.flush()
+  if (posts && typeof avisaSiteNovaNoticia_ === 'function') avisaSiteNovaNoticia_()
+  Logger.log(`[REFAZ] ${season} semana ${week}: ${notas} nota(s) do Power Ranking${comRecaps ? `, ${recaps} recap(s)` : ''} e ${posts} post(s) (matéria/meme) apagados. Gerando de novo...`)
+  automacaoIADaSemana()
 }
 
 // Nome antigo: se ainda houver gatilho chamando esta função, ela faz o mesmo

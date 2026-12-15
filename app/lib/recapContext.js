@@ -14,6 +14,7 @@ import { getSheetRows } from './sheets'
 import { getLeagueChain, getLeagueTransactions } from './leagueTransactions'
 import { fetchJson } from './cache'
 import { getLeagueInfo, getSleeperWeek } from './leagueSchedule'
+import { buildSeasonPhase, renderSeasonPhase } from './seasonPhase'
 
 const ROSTER_CONFIG = {
   2014: { qb: 1, rb: 2, wr: 2, te: 1, flex: 1, k: 1, def: 1 },
@@ -726,8 +727,11 @@ export async function buildMatchupContext({ season, week, team, opp }) {
     return last ? `Último recap de ${t} (${gameLabel(last)} vs ${str(last.Opponent)}): ${trimRecap(last['Recap da Partida'])}` : ''
   }
 
+  const phase = await buildSeasonPhase({ season, week, seasonRows, table }).catch(err => { console.error('[recap] season phase', err.message); return null })
+
   return {
     mode: 'matchup',
+    phase,
     season: str(season),
     week: str(week),
     stage: str(target.GameStage),
@@ -839,6 +843,8 @@ export function renderContext(ctx) {
   lines.push(`# DOSSIÊ — ${ctx.season} · Week ${ctx.week} · ${ctx.stage}${ctx.gameType && ctx.gameType !== ctx.stage ? ` · ${ctx.gameType}` : ''}`)
   lines.push('')
   lines.push(`Placar: ${a} ${ctx.score[a]} x ${ctx.score[b]} ${b}${ctx.winner ? ` → vitória de ${ctx.winner}` : ' → empate'}`)
+  const phaseLines = renderSeasonPhase(ctx.phase, ctx.mode === 'pr' ? ctx.focus : ctx.teams)
+  if (phaseLines.length) { lines.push(''); lines.push(...phaseLines) }
   if (ctx.mode === 'pr') {
     const p = ctx.powerRanking
     lines.push('')
@@ -973,8 +979,10 @@ export async function buildWeekContext({ season, week }) {
   }
 
   const first = matchups[0]
+  const phase = await buildSeasonPhase({ season, week, seasonRows, table }).catch(err => { console.error('[recap] season phase', err.message); return null })
   return {
     mode: 'week',
+    phase,
     season: str(season),
     week: str(week),
     stage: str((pairs[0] || ref).GameStage),
@@ -1004,6 +1012,8 @@ export function renderWeekContext(ctx) {
   const L = []
   L.push(`# DOSSIÊ DA RODADA — ${ctx.season} · Week ${ctx.week} · ${ctx.stage}`)
   L.push('')
+  const phaseLines = renderSeasonPhase(ctx.phase)
+  if (phaseLines.length) { L.push(...phaseLines); L.push('') }
   L.push('## CONFRONTOS (placar e os ganchos mais fortes de cada um — já calculados e verificados)')
   ctx.matchups.forEach(m => {
     const [a, b] = m.teams
@@ -1025,7 +1035,7 @@ export function renderWeekContext(ctx) {
   if (h.flops.length) L.push(`- Decepções (titulares): ${h.flops.map(p => `${p.name} (${p.team}) ${f2(p.pts)}`).join(' · ')}`)
   if (ctx.table.length && /reg/i.test(ctx.stage)) {
     L.push('')
-    L.push('## CLASSIFICAÇÃO DA TEMPORADA REGULAR (depois desta rodada)')
+    L.push(`## CLASSIFICAÇÃO DA TEMPORADA REGULAR (${ctx.phase?.phase === 'fim da temporada regular' ? 'FINAL: a temporada regular acabou nesta rodada' : 'depois desta rodada'})`)
     ctx.table.forEach(r => L.push(`${r.rank}. ${r.team} ${recordStr(r)} · ${Math.round(r.pf)} pts${r.was && r.was !== r.rank ? ` (era ${r.was}º)` : ''}`))
   }
   if (ctx.powerRanking.length) {

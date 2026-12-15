@@ -122,9 +122,19 @@ export function getSleeperWeek(week) {
     // entram os da regra (app/lib/consolation.js). Os de playoff ficam como o
     // Sleeper mandou, só ganham o nome (Wild Card, Conf Finals...).
     const plan = await getConsolationPlan(info, week, teamByRoster).catch(err => { console.error('[consolation]', err.message); return null })
+    // Playoffs pelo chaveamento oficial do Sleeper: logo depois da temporada
+    // regular, os confrontos (matchup_id) da semana ainda são os provisórios
+    const bracketGames = week > lastRegular ? await getBracketGames(week - lastRegular).catch(() => []) : []
+    if (bracketGames.length) {
+      const inConsolation = new Set(plan ? plan.seeds : [])
+      games = bracketGames
+        .filter(g => !g.teams.some(id => inConsolation.has(id)))
+        .map((g, k) => ({ matchupId: `P${k + 1}`, week: String(week), gameType: g.gameType, gameStage: 'Playoffs', teams: g.teams.map(id => byRoster.get(id)) }))
+        .filter(g => g.teams.every(Boolean))
+    }
     if (plan) {
       const inConsolation = new Set(plan.seeds)
-      games = games
+      if (!bracketGames.length) games = games
         .filter(g => !g.teams.some(t => inConsolation.has(String(t.rosterId))))
         .map(g => ({ ...g, gameType: playoffGameType(plan.round, g.matchupId), gameStage: 'Playoffs' }))
       plan.games.forEach((g, k) => {
@@ -134,6 +144,24 @@ export function getSleeperWeek(week) {
     }
     return games
   })
+}
+
+// Jogos de uma rodada do chaveamento dos playoffs (1 = Wild Card, 2 = Conf
+// Finals e 5th Place, 3 = Tapitas Bowl e 3rd Place), só com os dois times
+// definidos: [{ teams: [roster_id, roster_id], gameType }]
+async function getBracketGames(round) {
+  const BASE = await leagueBase()
+  const bracket = await cached('sleeper:winners-bracket', 300, () => fetchJson(`${BASE}/winners_bracket`))
+  return (Array.isArray(bracket) ? bracket : [])
+    .filter(m => Number(m?.r) === round && m?.t1 != null && m?.t2 != null)
+    .map(m => {
+      const p = Number(m.p) || 0
+      const gameType = round === 1 ? 'Wild Card'
+        : round === 2 ? (p === 5 ? '5th Place' : 'Conf Finals')
+          : p === 1 ? 'Tapitas Bowl' : p === 3 ? '3rd Place' : p === 5 ? '5th Place' : null
+      return gameType ? { teams: [String(m.t1), String(m.t2)], gameType } : null
+    })
+    .filter(Boolean)
 }
 
 // Jogos da consolação (semanas 15 a 17) da temporada atual, ou null.
