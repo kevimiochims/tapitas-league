@@ -172,6 +172,9 @@ function NflDetail({ game, focus }) {
 }
 
 // ── Tapitas League ──────────────────────────────────────────────────
+// Nome curto do jogo no chip (o nome inteiro fica no título, ao passar o mouse)
+const SHORT_GAME_TYPE = { 'Consolation Bracket': 'Consolation' }
+
 function matchupHref(season, m) {
   const [a, b] = m.teams
   return `/matchups?season=${encodeURIComponent(season)}&week=${encodeURIComponent(m.week)}&team=${encodeURIComponent(a.team)}&opp=${encodeURIComponent(b.team)}`
@@ -187,14 +190,14 @@ function TapitasChip({ season, status, m, focus }) {
   return (
     <a href={matchupHref(season, m)} className={`w-[7.8rem] flex-shrink-0 rounded-lg px-2 py-1.5 transition-colors ${focus && m.teams.some(t => t.team === focus) ? 'bg-white ring-2 ring-inset ring-[#02275F]' : 'bg-[#F4F5F7] hover:bg-[#ECEEF1]'}`}>
       <div className="mb-0.5 flex items-center justify-between gap-1 text-[10px] font-medium">
-        <span className={m.live ? 'text-[#D01F2D]' : 'text-[#6B7280]'}>
+        <span className={`flex-shrink-0 whitespace-nowrap ${m.live ? 'text-[#D01F2D]' : 'text-[#6B7280]'}`}>
           {m.live && <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-[#D01F2D] align-middle" />}
           {label}
         </span>
         {/* Ao vivo: titulares em campo agora (time de cima · de baixo) */}
         {m.live && a.playing != null && b.playing != null
           ? <span className="whitespace-nowrap font-bold tabular-nums text-[#D01F2D]" title={`Playing now: ${getTeamAbbr(a.team)} ${a.playing}, ${getTeamAbbr(b.team)} ${b.playing}`}>{a.playing}·{b.playing}</span>
-          : m.gameType && <span className="truncate text-[#6B7280]">{m.gameType}</span>}
+          : m.gameType && <span className="min-w-0 truncate text-[#6B7280]" title={m.gameType}>{SHORT_GAME_TYPE[m.gameType] || m.gameType}</span>}
       </div>
       {[[a, aWon], [b, bWon]].map(([t, won]) => (
         <div key={t.team} className="flex items-center gap-1.5 text-[13px] leading-5" title={t.team}>
