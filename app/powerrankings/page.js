@@ -1201,7 +1201,13 @@ function PowerRankingsPageContent() {
                   {rankings.map(t => {
                     const tier = tierOf(t.rank)
                     const nextOpp = getNextOpponentData(t.team)
-                    const row = games.find(g => String(g?.Season || '').trim() === season && String(g?.Week || '').trim() === week && String(g?.Team || '').trim() === t.team)
+                    const weekRow = games.find(g => String(g?.Season || '').trim() === season && String(g?.Week || '').trim() === week && String(g?.Team || '').trim() === t.team)
+                    // Sem jogo nesta semana: destaque e foto da última partida do time
+                    const lastPlayed = t.noGame
+                      ? games.filter(g => String(g?.Season || '').trim() === season && String(g?.Team || '').trim() === t.team && !g?.noGame && String(g?.Opponent || '').trim() && getWeekStart(g?.Week) < getWeekStart(week)).sort((a, b) => getWeekStart(a?.Week) - getWeekStart(b?.Week)).pop()
+                      : null
+                    const row = lastPlayed || weekRow
+                    const photoWeek = lastPlayed ? String(lastPlayed.Week).trim() : week
                     // Destaque do time na semana: maior pontuador entre os titulares (sem defesa)
                     let star = null
                     for (let i = 1; i <= 13; i++) {
@@ -1210,19 +1216,19 @@ function PowerRankingsPageContent() {
                       const info = playerLookup.get(name.toLowerCase())
                       if (!info || info.pos === 'DEF') continue
                       const pts = parseNumber(row?.[`S${i}_Pts`])
-                      if (!star || pts > star.pts) star = { id: info.id, name, label: info.short || name, pts, pos: info.pos }
+                      if (!star || pts > star.pts) star = { id: info.id, name, label: info.short || name, pts, pos: info.pos, when: lastPlayed ? `in week ${photoWeek}` : '' }
                     }
                     // Foto: a guardada na PR_FOTOS (Form ou automática já copiada para o
                     // Drive) ou, se ainda não houver, a busca automática ao vivo
-                    const saved = customPhotos.get(`${season}|${week}|${t.team}`)
-                    const live = autoPhotos[`${season}|${week}`]?.[t.team]
+                    const saved = customPhotos.get(`${season}|${week}|${t.team}`) || (lastPlayed ? customPhotos.get(`${season}|${photoWeek}|${t.team}`) : null)
+                    const live = lastPlayed ? null : autoPhotos[`${season}|${week}`]?.[t.team]
                     // Automática guardada perde para a busca ao vivo se esta achou foto de
                     // quem pontuou mais (o Apps Script troca a guardada no dia seguinte)
                     const liveBetter = saved?.auto && live?.url && live.pts > (saved.pts || 0) + 0.001
                     const auto = saved && !liveBetter ? (saved.auto && saved.playerId ? { playerId: saved.playerId, player: saved.player, pts: saved.pts } : null) : live
                     if (auto && (!star || star.id !== auto.playerId)) {
                       const info = playerLookup.get(String(auto.player || '').toLowerCase())
-                      star = { id: auto.playerId, name: auto.player, label: info?.short || auto.player, pts: auto.pts, pos: info?.pos }
+                      star = { id: auto.playerId, name: auto.player, label: info?.short || auto.player, pts: auto.pts, pos: info?.pos, when: lastPlayed ? `in week ${photoWeek}` : '' }
                     }
                     return (
                       <div key={t.team} data-card={t.team} className="w-full flex-shrink-0 snap-center snap-always sm:w-[340px] sm:snap-start">
@@ -1242,7 +1248,7 @@ function PowerRankingsPageContent() {
                           week={week}
                           expanded={notesOpen}
                           onToggleExpanded={() => setNotesOpen(o => !o)}
-                          onOpenStar={star && row ? () => setStarProfile({ ...star, team: t.team, opponent: String(row?.Opponent || '').trim() }) : undefined}
+                          onOpenStar={star && row && !lastPlayed ? () => setStarProfile({ ...star, team: t.team, opponent: String(row?.Opponent || '').trim() }) : undefined}
                         />
                       </div>
                     )
