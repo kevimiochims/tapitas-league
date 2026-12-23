@@ -16,7 +16,12 @@ const SITE_URL = process.env.VERCEL_PROJECT_PRODUCTION_URL
 export const metadata = {
   metadataBase: new URL(SITE_URL),
   title: "Tapitas League",
-  description: "Fantasy Football League",
+  description: "Fantasy football among friends since 2014: live scores, power rankings, matchups, history, records and the Tapitas News.",
+  openGraph: {
+    siteName: "Tapitas League",
+    title: "Tapitas League",
+    description: "Fantasy football among friends since 2014: live scores, power rankings, matchups, history, records and the Tapitas News.",
+  },
 };
 
 // Cor da barra do navegador no celular (combina com o header branco)
