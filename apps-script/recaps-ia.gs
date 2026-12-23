@@ -642,7 +642,59 @@ function gerarRecapsDoPowerRanking(limite) {
       if (/Gemini/.test(e.message)) { Logger.log('[PR] Parando aqui (sem buracos). Rode de novo mais tarde para continuar deste time.'); break }
     }
   }
+  feitos += verbetesSemJogo_(cfg, sistema, daSemana, typeof limite === 'number' ? limite : inicio + RECAP_TEMPO_MAX_MS, RECAP_MAX_POR_EXECUCAO - feitos)
   Logger.log(`[PR] ${feitos} verbete(s) gerado(s).`)
+  return feitos
+}
+
+// Verbetes de quem não jogou na semana (aba PR_SEM_JOGO, gravada pelo
+// PowerRanking.gs): folga, quem já terminou, quem espera o Unicórnio Bowl.
+// Só a temporada atual (as antigas ficam sem verbete).
+const PR_SEM_JOGO_ABA = 'PR_SEM_JOGO'
+function linhasSemJogoPendentes_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PR_SEM_JOGO_ABA)
+  if (!sh || sh.getLastRow() < 2) return { sh, linhas: [] }
+  const v = sh.getDataRange().getValues()
+  const h = v[0].map(x => String(x).trim())
+  const iS = h.indexOf('Season'), iW = h.indexOf('Week'), iT = h.indexOf('Team'), iPR = h.indexOf('Power Ranking'), iN = h.indexOf('Note')
+  const ano = typeof CONFIG_2026 !== 'undefined' ? String(CONFIG_2026.YEAR) : ''
+  const linhas = v.slice(1).map((r, k) => ({ linha: k + 2, season: String(r[iS]).trim(), week: String(r[iW]).replace(/^'/, '').trim(), team: String(r[iT]).trim(), pr: Number(r[iPR]), nota: String(r[iN] || '').trim() }))
+    .filter(r => r.season === ano && r.pr > 0 && !r.nota)
+  return { sh, linhas, colNota: iN + 1 }
+}
+
+function verbetesSemJogo_(cfg, sistema, daSemana, limite, maximo) {
+  const { sh, linhas, colNota } = linhasSemJogoPendentes_()
+  let feitos = 0
+  for (const r of linhas) {
+    if (feitos >= maximo) break
+    if (Date.now() > limite) { Logger.log('[PR] Tempo quase no limite: parando aqui. Rode de novo para continuar.'); break }
+    try {
+      Logger.log(`[PR] ${r.season} W${r.week}: ${r.team} (sem jogo na semana)`)
+      const dossie = fetchDossie_(cfg, { season: r.season, week: r.week, team: r.team, mode: 'pr' })
+      const key = `${r.season}|${r.week}`
+      const escritos = daSemana[key] || []
+      const outros = escritos.length
+        ? `\n\n## VERBETES JÁ ESCRITOS NESTA SEMANA (não repita aberturas, piadas nem estrutura)\n${escritos.map(t => `- "${primeiraFrase_(t)}"`).join('\n')}`
+        : ''
+      const pauta = pautaTexto_(pautaItens_(cfg, 'note', r.season, r.week, [r.team]))
+      const texto = `Escreva o verbete de Power Ranking de ${r.team} nesta semana.\n\n` +
+        `ATENÇÃO: ${r.team} NÃO JOGOU nesta semana (veja no dossiê o motivo: folga, já terminou a temporada ou espera o próximo jogo). ` +
+        'Não invente jogo, placar, adversário, pontos nem atuação de jogadores nesta semana. Fale da posição no ranking, da campanha, ' +
+        'do que aconteceu na última partida dele (só o que estiver no dossiê), da situação no mata-mata e do próximo jogo, se houver.\n\n' +
+        `${dossie}${loreTexto_(cfg, [r.team], r.season, r.week)}${pauta}${outros}`
+      const { texto: note, modelo } = chamaGemini_(cfg, sistema, texto)
+      sh.getRange(r.linha, colNota).setValue(note)
+      SpreadsheetApp.flush()
+      ;(daSemana[key] = daSemana[key] || []).push(note)
+      Logger.log(`[PR] ✔ gravado (${modelo})`)
+      feitos++
+      Utilities.sleep(RECAP_PAUSA_MS)
+    } catch (e) {
+      Logger.log(`[PR] Erro em ${r.team}: ${e.message}`)
+      if (/Gemini/.test(e.message)) { Logger.log('[PR] Parando aqui. Rode de novo mais tarde para continuar deste time.'); break }
+    }
+  }
   return feitos
 }
 
@@ -719,6 +771,15 @@ function refazTextosDaSemana(season, week, comRecaps) {
     if (iN >= 0 && String(r[iN]).trim()) { sh.getRange(k + 2, iN + 1).clearContent(); notas++ }
     if (comRecaps && iR >= 0 && String(r[iR]).trim()) { sh.getRange(k + 2, iR + 1).clearContent(); recaps++ }
   })
+  const semJogo = ss.getSheetByName(PR_SEM_JOGO_ABA)
+  if (semJogo && semJogo.getLastRow() > 1) {
+    const v = semJogo.getDataRange().getValues()
+    const hh = v[0].map(x => String(x).trim())
+    const jS = hh.indexOf('Season'), jW = hh.indexOf('Week'), jN = hh.indexOf('Note')
+    v.slice(1).forEach((r, k) => {
+      if (String(r[jS]).trim() === String(season) && String(r[jW]).replace(/^'/, '').trim() === String(week) && String(r[jN] || '').trim()) { semJogo.getRange(k + 2, jN + 1).clearContent(); notas++ }
+    })
+  }
   // Matéria e meme da rodada, publicados e prévias
   const slugs = typeof slugMateria_ === 'function'
     ? [slugMateria_(season, week, false), slugMateria_(season, week, true)].concat(typeof slugMeme_ === 'function' ? [slugMeme_(season, week, false), slugMeme_(season, week, true)] : [])
@@ -954,6 +1015,8 @@ function contaPendentesRecaps_() {
     if (r[cS] && r[cW] && String(r[cT]).trim() && !String(r[cR] || '').trim()) recaps++
     if (Number(r[cPR]) > 0 && !String(r[cN] || '').trim()) notas++
   })
+  // Quem não jogou na semana (aba PR_SEM_JOGO) também ganha verbete
+  try { notas += linhasSemJogoPendentes_().linhas.length } catch (e) { Logger.log(`[AUTO] Não consegui ler a ${PR_SEM_JOGO_ABA}: ${e.message}`) }
   // Recap é gravado nas duas linhas do jogo: conta jogos, não linhas
   return { recaps: Math.ceil(recaps / 2), notas }
 }
