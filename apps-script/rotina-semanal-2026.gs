@@ -193,7 +193,10 @@ function tarefasDaTemporada2026_() {
   const l = fetchSleeper2026(`/league/${liga.id}`) || {};
   const ativa = l.status && l.status !== 'pre_draft' && l.status !== 'complete';
   const calendario = Number(props.getProperty('CALENDARIO_ATUALIZADO_EM') || 0);
-  if (ativa && Date.now() - calendario > 12 * 3600 * 1000) atualizaCalendario();
+  // A cada 12 h, e também logo que o Sleeper fecha uma semana nova (nos
+  // playoffs, é quando os jogos da semana seguinte ficam definidos)
+  const fechouSemana = (Number(l.settings && l.settings.last_scored_leg) || 0) > Number(props.getProperty('CALENDARIO_SEMANA_FECHADA') || 0);
+  if (ativa && (fechouSemana || Date.now() - calendario > 12 * 3600 * 1000)) atualizaCalendario();
 
   // Tabela da temporada seguinte: assim que a temporada regular fecha
   const fechada = Number(l.settings && l.settings.last_scored_leg) || 0;
@@ -349,6 +352,7 @@ function atualizaCalendario() {
   sh.getRange(1, 1, Math.max(values.length, tudo.length), header.length).clearContent();
   sh.getRange(1, 1, tudo.length, header.length).setValues(tudo);
   PropertiesService.getScriptProperties().setProperty('CALENDARIO_ATUALIZADO_EM', String(Date.now()));
+  PropertiesService.getScriptProperties().setProperty('CALENDARIO_SEMANA_FECHADA', String(fechada));
   Logger.log(`[CALENDAR] ${novas.length} confronto(s) de ${ano} gravados (semanas ${linhas[0].w} a ${linhas[linhas.length - 1].w}).`);
 }
 
@@ -1847,17 +1851,51 @@ function montaPlanoConsolacao2026_(week, leagueId) {
 
 // Jogos de uma rodada do chaveamento dos playoffs (1 = Wild Card, 2 = Conf
 // Finals e 5th Place, 3 = Tapitas Bowl e 3rd Place), só os com os dois times
-// definidos. [] se o Sleeper não responder.
+// definidos (pelo Sleeper ou pelos pontos da rodada anterior). [] se o
+// Sleeper não responder.
 function jogosDoChaveamento2026_(leagueId, rodada) {
   const bracket = fetchSleeper2026(`/league/${leagueId}/winners_bracket`) || [];
+  // O Sleeper leva algumas horas, depois de fechar a semana, para pôr no
+  // chaveamento quem avançou (t1/t2 vazios, só t1_from/t2_from): nesse
+  // intervalo o vencedor sai dos pontos da semana anterior (já fechada).
+  // Empate: espera o Sleeper. A mesma regra está no site (bracketRoundGames,
+  // app/lib/consolation.js).
+  const liga = fetchSleeper2026(`/league/${leagueId}`) || {};
+  const inicio = Number(liga.settings && liga.settings.playoff_week_start) || CONFIG_2026.LAST_REG_SEASON_WEEK + 1;
+  const fechada = Number(liga.settings && liga.settings.last_scored_leg) || 0;
+  const pontosCache = {};
+  const pontosDaRodada = r => {
+    const semana = inicio + r - 1;
+    if (fechada < semana) return null;
+    if (!(r in pontosCache)) pontosCache[r] = pontosPorRoster2026_(fetchSleeper2026(`/league/${leagueId}/matchups/${semana}`) || []);
+    return pontosCache[r];
+  };
+  const porM = {};
+  bracket.forEach(m => { porM[Number(m.m)] = m; });
+  const resultado = (m, prof) => {
+    if (m.w != null && m.l != null) return { w: String(m.w), l: String(m.l) };
+    const [a, b] = timesDoJogo(m, prof);
+    const p = a && b ? pontosDaRodada(Number(m.r)) : null;
+    if (!p || p[a] == null || p[b] == null || p[a] === p[b]) return null;
+    return p[a] > p[b] ? { w: a, l: b } : { w: b, l: a };
+  };
+  const lado = (t, de, prof) => {
+    if (t != null) return String(t);
+    if (!de || prof > 4) return null;
+    const jogo = porM[Number(de.w != null ? de.w : de.l)];
+    const r = jogo ? resultado(jogo, prof + 1) : null;
+    return r ? (de.w != null ? r.w : r.l) : null;
+  };
+  const timesDoJogo = (m, prof) => [lado(m.t1, m.t1_from, prof || 0), lado(m.t2, m.t2_from, prof || 0)];
   return bracket
-    .filter(m => Number(m.r) === rodada && m.t1 != null && m.t2 != null)
+    .filter(m => Number(m.r) === rodada)
     .map(m => {
+      const [a, b] = timesDoJogo(m, 0);
       const p = Number(m.p) || 0;
       const gameType = rodada === 1 ? 'Wild Card'
         : rodada === 2 ? (p === 5 ? '5th Place' : 'Conf Finals')
         : (p === 1 ? 'Tapitas Bowl' : p === 3 ? '3rd Place' : p === 5 ? '5th Place' : null);
-      return gameType ? { teams: [String(m.t1), String(m.t2)], gameType, gameStage: 'Playoffs' } : null;
+      return a && b && gameType ? { teams: [a, b], gameType, gameStage: 'Playoffs' } : null;
     })
     .filter(Boolean);
 }

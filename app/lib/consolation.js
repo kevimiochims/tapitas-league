@@ -140,6 +140,46 @@ export function pointsByRoster(entries) {
   return map
 }
 
+// Jogos de uma rodada do chaveamento dos playoffs (1 = Wild Card, 2 = Conf
+// Finals e 5th Place, 3 = Tapitas Bowl e 3rd Place). O Sleeper leva algumas
+// horas, depois de fechar a semana, para pôr no chaveamento quem avançou
+// (t1/t2 vazios, só com t1_from/t2_from): nesse intervalo, o vencedor sai dos
+// pontos da semana anterior. pointsOfRound(r) → Map roster_id → pontos da
+// rodada r, só de semana já fechada (ou null). Empate: espera o Sleeper.
+// Devolve [{ teams: [id, id], gameType }].
+export function bracketRoundGames(bracket, round, pointsOfRound = () => null) {
+  const list = Array.isArray(bracket) ? bracket : []
+  const byM = new Map(list.map(m => [Number(m?.m), m]))
+  const result = (m, depth) => {
+    if (m.w != null && m.l != null) return { w: String(m.w), l: String(m.l) }
+    const [a, b] = teamsOf(m, depth)
+    const pts = a && b ? pointsOfRound(Number(m.r)) : null
+    if (!pts) return null
+    const pa = pts.get(a), pb = pts.get(b)
+    if (pa == null || pb == null || pa === pb) return null
+    return pa > pb ? { w: a, l: b } : { w: b, l: a }
+  }
+  const side = (t, from, depth) => {
+    if (t != null) return String(t)
+    if (!from || depth > 4) return null
+    const m = byM.get(Number(from.w ?? from.l))
+    const r = m ? result(m, depth + 1) : null
+    return r ? (from.w != null ? r.w : r.l) : null
+  }
+  const teamsOf = (m, depth = 0) => [side(m.t1, m.t1_from, depth), side(m.t2, m.t2_from, depth)]
+  return list
+    .filter(m => Number(m?.r) === round)
+    .map(m => {
+      const [a, b] = teamsOf(m)
+      const p = Number(m.p) || 0
+      const gameType = round === 1 ? 'Wild Card'
+        : round === 2 ? (p === 5 ? '5th Place' : 'Conf Finals')
+          : p === 1 ? 'Tapitas Bowl' : p === 3 ? '3rd Place' : p === 5 ? '5th Place' : null
+      return a && b && gameType ? { teams: [a, b], gameType } : null
+    })
+    .filter(Boolean)
+}
+
 // Jogos da consolação numa rodada (0, 1 ou 2 = semanas 15, 16 e 17).
 // seeds: [7º, 8º, 9º, 10º]; points: [pontos da rodada 0, pontos da rodada 1]
 // (Map roster_id → pontos), só os das rodadas anteriores são usados.
