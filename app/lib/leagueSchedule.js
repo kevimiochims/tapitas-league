@@ -5,7 +5,7 @@ import { getNflState, getSleeperPlayers } from './sleeper'
 import { getScoreboard } from './espn'
 import { isWeekFinal } from './nflCalendar'
 import { getLivePoints, getProjectedPoints } from './liveStats'
-import { CONSOLATION_FORMAT_SINCE, consolationGames, consolationSeeds, playoffGameType, pointsByRoster, seedsFromSheet } from './consolation'
+import { CONSOLATION_FORMAT_SINCE, bracketRoundGames, consolationGames, consolationSeeds, playoffGameType, pointsByRoster, seedsFromSheet } from './consolation'
 
 // Calendário e placares da Tapitas League por semana.
 // - Semanas já registradas na planilha (GAME_FACTS_ALL): placar final da planilha.
@@ -151,17 +151,19 @@ export function getSleeperWeek(week) {
 // definidos: [{ teams: [roster_id, roster_id], gameType }]
 async function getBracketGames(round) {
   const BASE = await leagueBase()
+  const info = await getLeagueInfo().catch(() => null)
+  const start = Number(info?.playoffWeekStart) || 15
   const bracket = await cached('sleeper:winners-bracket', 300, () => fetchJson(`${BASE}/winners_bracket`))
-  return (Array.isArray(bracket) ? bracket : [])
-    .filter(m => Number(m?.r) === round && m?.t1 != null && m?.t2 != null)
-    .map(m => {
-      const p = Number(m.p) || 0
-      const gameType = round === 1 ? 'Wild Card'
-        : round === 2 ? (p === 5 ? '5th Place' : 'Conf Finals')
-          : p === 1 ? 'Tapitas Bowl' : p === 3 ? '3rd Place' : p === 5 ? '5th Place' : null
-      return gameType ? { teams: [String(m.t1), String(m.t2)], gameType } : null
-    })
-    .filter(Boolean)
+  // Pontos das rodadas anteriores já fechadas (para quem avançou, se o
+  // Sleeper ainda não preencheu o chaveamento)
+  const points = {}
+  for (let r = 1; r < round; r++) {
+    const week = start + r - 1
+    if (info?.lastWeek != null && info.lastWeek >= week) {
+      points[r] = pointsByRoster(await cached(`sleeper:matchups-raw:${week}`, 600, () => fetchJson(`${BASE}/matchups/${week}`)))
+    }
+  }
+  return bracketRoundGames(bracket, round, r => points[r] || null)
 }
 
 // Jogos da consolação (semanas 15 a 17) da temporada atual, ou null.

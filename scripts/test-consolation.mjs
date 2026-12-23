@@ -548,6 +548,19 @@ check('CALENDAR com a semana 15 provisória no Sleeper: Wild Card pelo chaveamen
   const esperado = bracket.filter(m => m.r === 1).map(m => [NAMES[m.t1], NAMES[m.t2]].sort().join(' x ')).sort()
   assert.deepEqual(wc, esperado)
 })
+
+// Logo depois de fechar a semana 15, o Sleeper ainda não pôs no chaveamento
+// quem venceu o Wild Card: as semanas 16 e 17 saem dos pontos da semana anterior
+const semVencedores = bracket.map(m => ({ ...m, w: null, l: null, ...(m.t1_from ? { t1: null } : {}), ...(m.t2_from ? { t2: null } : {}) }))
+const atrasado = runAppsScript({ extra: p => (/^\/league\/\d+\/winners_bracket$/.test(p) ? semVencedores : /^\/league\/\d+\/matchups\/([1-9]|1[0-3])$/.test(p) ? [] : /^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+const chave = (ctxt, r) => ctxt.context.jogosDoChaveamento2026_(LEAGUE_2025, r).map(j => `${j.gameType}: ${j.teams.map(id => NAMES[id]).sort().join(' x ')}`).sort()
+const completo = runAppsScript()
+check('chaveamento sem os vencedores preenchidos: semanas 16 e 17 iguais às do Sleeper completo, pelos pontos', () => {
+  assert.deepEqual(chave(atrasado, 2), chave(completo, 2))
+  assert.deepEqual(chave(atrasado, 3), chave(completo, 3))
+  assert.equal(chave(atrasado, 2).length, 3)
+  assert.equal(chave(atrasado, 3).length, 2)
+})
 fim.context.__week = 15
 fim.sheets.get('CALENDAR').data.splice(0)
 fim.sheets.get('CALENDAR').data.push(['Season', 'Week', 'Team A', 'Team B'])
