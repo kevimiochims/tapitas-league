@@ -1,4 +1,4 @@
-import { buildDraftContext, buildMatchupContext, buildPowerRankingContext, buildSeasonContext, buildWeekContext, renderContext, renderDraftContext, renderSeasonContext, renderWeekContext } from '@/app/lib/recapContext'
+import { buildDraftContext, buildMatchupContext, buildPowerRankingContext, buildSeasonContext, buildWeekContext, renderContext, renderDraftContext, renderNoGameContext, renderSeasonContext, renderWeekContext } from '@/app/lib/recapContext'
 
 // Dossiê de um confronto (ou de um time, no Power Ranking) para os recaps de IA.
 // Usado pelo Apps Script antes de chamar o Gemini.
@@ -52,7 +52,7 @@ export async function GET(request) {
     const ctx = params.get('mode') === 'pr' ? await buildPowerRankingContext(args) : await buildMatchupContext(args)
     if (!ctx) return Response.json({ error: 'Game not found' }, { status: 404 })
     if (params.get('format') === 'json') return Response.json(ctx, { headers: { 'Cache-Control': 'no-store' } })
-    return new Response(renderContext(ctx), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
+    return new Response(ctx.mode === 'pr-sem-jogo' ? renderNoGameContext(ctx) : renderContext(ctx), { headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } })
   } catch (err) {
     console.error('[api/recap/context]', err)
     return Response.json({ error: 'Failed to build recap context' }, { status: 502 })

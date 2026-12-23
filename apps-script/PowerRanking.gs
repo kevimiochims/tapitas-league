@@ -6,6 +6,13 @@
 // Losses, OVW, AVG_PF, Consistency, Power Ranking Score, Power Ranking, PR
 // Delta e Trend. Não tem ano nem id fixo: não precisa editar na virada de
 // temporada.
+//
+// Semanas em que nem todo time joga (playoffs e consolação: folga, quem já
+// terminou, quem espera o Unicórnio Bowl): o ranking da semana tem TODOS os
+// times da temporada. Quem não jogou entra com os números acumulados até ali
+// (nada novo naquela semana) e vai para a aba PR_SEM_JOGO (Season, Week, Team
+// e as mesmas colunas), porque não tem linha de jogo na GAME_FACTS_ALL. A
+// coluna Note da PR_SEM_JOGO (verbete da IA) é mantida entre os recálculos.
 // =============================================================================
 
 function calculatePowerRankingsV2() {
@@ -63,6 +70,8 @@ function calculatePowerRankingsV2() {
   // =========================
 
   const seasons = {};
+  // Times sem jogo na semana (vão para a aba PR_SEM_JOGO)
+  const semJogo = [];
 
   for (let i = 1; i < data.length; i++) {
 
@@ -232,6 +241,14 @@ function calculatePowerRankingsV2() {
 
         });
 
+      // Quem já jogou na temporada e não tem jogo nesta semana: entra com os
+      // números acumulados (sem jogo, nada muda para ele)
+      const jogaram = new Set(weekRows.map(r => r.values[TEAM]));
+      Object.keys(teamStats).forEach(team => {
+        if (jogaram.has(team) || !teamStats[team].current) return;
+        rankingData.push({ team, rowIndex: null, season, week, ...teamStats[team].current });
+      });
+
       // =========================
       // FUNÇÃO DE RANK
       // =========================
@@ -370,6 +387,11 @@ function calculatePowerRankingsV2() {
 
       rankingData.forEach(team => {
 
+        if (team.rowIndex === null) {
+          semJogo.push(team);
+          return;
+        }
+
         data[team.rowIndex][WINS_COL] =
           team.wins;
 
@@ -405,6 +427,32 @@ function calculatePowerRankingsV2() {
 
   sheet.getDataRange().setValues(data);
 
+  gravaPrSemJogo_(semJogo);
+
+}
+
+// Aba PR_SEM_JOGO: refeita a cada recálculo, mantendo os verbetes (Note)
+function gravaPrSemJogo_(times) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const cab = ['Season', 'Week', 'Team', 'Wins', 'Losses', 'OVW', 'AVG_PF', 'Consistency', 'Power Ranking Score', 'Power Ranking', 'PR Delta', 'Trend', 'Note'];
+  let sh = ss.getSheetByName('PR_SEM_JOGO');
+  const notas = {};
+  if (sh && sh.getLastRow() > 1) {
+    const v = sh.getDataRange().getValues();
+    const h = v[0].map(x => String(x).trim());
+    const iS = h.indexOf('Season'), iW = h.indexOf('Week'), iT = h.indexOf('Team'), iN = h.indexOf('Note');
+    if (iN >= 0) v.slice(1).forEach(r => { if (String(r[iN] || '').trim()) notas[`${r[iS]}|${String(r[iW]).replace(/^'/, '')}|${r[iT]}`] = r[iN]; });
+  }
+  if (!times.length && !sh) return;
+  if (!sh) { sh = ss.insertSheet('PR_SEM_JOGO'); }
+  const linhas = times.map(t => [
+    t.season, `'${String(t.week).replace(/^'/, '')}`, t.team, t.wins, t.losses, t.ovw,
+    Number(t.avgPF.toFixed(2)), Number(t.consistency.toFixed(2)), Number(t.powerScore.toFixed(4)),
+    t.finalRank, t.delta, t.trend, notas[`${t.season}|${String(t.week).replace(/^'/, '')}|${t.team}`] || '',
+  ]);
+  sh.clearContents();
+  sh.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight('bold');
+  if (linhas.length) sh.getRange(2, 1, linhas.length, cab.length).setValues(linhas);
 }
 
 

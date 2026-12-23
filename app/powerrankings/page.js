@@ -16,6 +16,7 @@ import {
 import { BrandBackdrop, Podium, SummaryButton, PageShell, CardShell, CardGroup, StatRow, ResultBadge, StreakBadge, TeamLogo, getTeamAbbr } from '../components/ui'
 import SummaryDrawer from '../components/SummaryDrawer'
 import PowerCard from '../components/PowerCard'
+import { noGameStatus } from '../lib/noGameStatus'
 import PlayerProfileModal from '../components/PlayerProfileModal'
 import { useDrawer } from '../context/DrawerContext'
 
@@ -329,12 +330,37 @@ function PowerRankingsPageContent() {
 
     async function load() {
 
-      const [gameData, calendarData, cacheRows, photoRows] = await Promise.all([
+      const [factRows, calendarData, cacheRows, photoRows, semJogoRows] = await Promise.all([
         safeFetch(`${BASE_URL}/GAME_FACTS_ALL`),
         safeFetch(`${BASE_URL}/CALENDAR`),
         safeFetch(`${BASE_URL}/_PLAYER_CACHE`),
         safeFetch(`${BASE_URL}/PR_FOTOS`),
+        safeFetch(`${BASE_URL}/PR_SEM_JOGO`),
       ])
+      // Times sem jogo na semana (folga, já terminou, espera o Unicórnio Bowl):
+      // a aba PR_SEM_JOGO tem a posição deles no ranking. Entram como linhas
+      // sem adversário e sem resultado (não contam como jogo em lugar nenhum
+      // desta página: campanha, H2H e próximo jogo só usam jogos de verdade).
+      const gameData = factRows.concat((semJogoRows || [])
+        .filter(r => parseNumber(r?.['Power Ranking']) > 0)
+        .map(r => ({
+          Season: String(r?.Season || '').trim(),
+          Week: String(r?.Week || '').replace(/^'/, '').trim(),
+          Team: String(r?.Team || '').trim(),
+          Opponent: '',
+          Result: '',
+          PF: '',
+          PA: '',
+          Wins: r?.Wins,
+          Losses: r?.Losses,
+          AVG_PF: r?.AVG_PF,
+          OVW: r?.OVW,
+          'Power Ranking': r?.['Power Ranking'],
+          'PR Delta': r?.['PR Delta'],
+          Trend: r?.Trend,
+          Note: r?.Note,
+          noGame: true,
+        })))
       // Fotos dos cards guardadas na aba PR_FOTOS: as do Google Form (prioridade)
       // e as automáticas copiadas para o Drive (Fonte = auto). Vale a última de cada tipo.
       const photos = new Map()
@@ -615,6 +641,9 @@ function PowerRankingsPageContent() {
 
         note: String(g?.Note || '').trim(),
 
+        // Sem jogo nesta semana: o motivo (Bye, Finished 7th, Awaits Unicorn Bowl...)
+        noGame: g?.noGame ? noGameStatus(games.filter(x => String(x?.Season || '').trim() === season && String(x?.Team || '').trim() === teamName && !x?.noGame), week).short : '',
+
         matchupRow: {
           Season: g?.Season,
           Week: g?.Week,
@@ -695,6 +724,7 @@ function PowerRankingsPageContent() {
         parseFloat(a?.Week || 0) -
         parseFloat(b?.Week || 0)
       )
+      .filter(g => !g?.noGame)
       .map(g =>
         String(g?.Result || '')
           .trim()
@@ -1259,6 +1289,7 @@ function PowerRankingsPageContent() {
                           {team.owner && <span>·</span>}
                           <span className="font-semibold tabular-nums text-[#111]">{team.wins}–{team.losses}</span>
                           <StreakBadge streak={team.streak} />
+                          {team.noGame && <span className="rounded bg-[#EEF0F2] px-1.5 py-0.5 text-[10px] font-semibold text-[#4B5563]">{team.noGame}</span>}
                         </div>
                         <div
                           ref={(el) => { if (el) formRefs.current[team.team] = el }}
@@ -1295,6 +1326,14 @@ function PowerRankingsPageContent() {
                         </div>
 
                         <div className="grid gap-2 md:grid-cols-2">
+                          {team.noGame ? (
+                            <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white px-3 py-2.5 ring-1 ring-[#EEF0F2]">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-[11px] text-[#6B7280]">This week</div>
+                                <div className="truncate text-[13px] font-medium text-[#111]">No game · {team.noGame}</div>
+                              </div>
+                            </div>
+                          ) : (
                           <Link href={matchupHref(team.matchupRow, games)} className="group/card flex min-w-0 items-center gap-3 rounded-lg bg-white px-3 py-2.5 ring-1 ring-[#EEF0F2] hover:ring-[#D6D9DE]">
                             <TeamAvatar team={team.opponent} size="sm" />
                             <div className="min-w-0 flex-1">
@@ -1306,6 +1345,7 @@ function PowerRankingsPageContent() {
                               <span className="text-[13px] font-semibold tabular-nums text-[#111]">{team.pf.toFixed(1)}<span className="font-normal text-[#9CA3AF]"> – {team.pa.toFixed(1)}</span></span>
                             </div>
                           </Link>
+                          )}
                           <div className="flex min-w-0 items-center gap-3 rounded-lg bg-white px-3 py-2.5 ring-1 ring-[#EEF0F2]">
                             {nextOpponent && h2h ? (
                               <>

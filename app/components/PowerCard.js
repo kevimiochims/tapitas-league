@@ -68,7 +68,9 @@ export default function PowerCard({ team, next, h2h, star, prevRank, tierColor, 
         <div className="mt-1 flex items-center gap-2 text-[12px] text-[#6B7280]">
           {team.streak && <StreakBadge streak={team.streak} />}
           <span>Last week: <span className="font-semibold text-[#111]">{prevRank ? `#${prevRank}` : '–'}</span></span>
-          {team.opponent ? (
+          {team.noGame ? (
+            <span className="ml-auto whitespace-nowrap">This week: <span className="font-semibold text-[#111]">{team.noGame}</span></span>
+          ) : team.opponent ? (
             <Link href={matchupLink(season, week, team.team, team.opponent)} className="ml-auto whitespace-nowrap hover:text-[#1D5FD1] hover:underline">This week: <span className={`font-semibold ${team.result === 'W' ? 'text-[#1E8E3E]' : team.result === 'L' ? 'text-[#D01F2D]' : 'text-[#111]'}`}>{team.result || '–'}</span> vs {getTeamAbbr(team.opponent) || team.opponent}</Link>
           ) : <span className="ml-auto whitespace-nowrap">This week: <span className={`font-semibold ${team.result === 'W' ? 'text-[#1E8E3E]' : team.result === 'L' ? 'text-[#D01F2D]' : 'text-[#111]'}`}>{team.result || '–'}</span> vs {getTeamAbbr(team.opponent) || team.opponent}</span>}
         </div>

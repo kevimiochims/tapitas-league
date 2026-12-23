@@ -15,6 +15,7 @@ import { getLeagueChain, getLeagueTransactions } from './leagueTransactions'
 import { fetchJson } from './cache'
 import { getLeagueInfo, getSleeperWeek } from './leagueSchedule'
 import { buildSeasonPhase, renderSeasonPhase } from './seasonPhase'
+import { noGameStatus } from './noGameStatus'
 
 const ROSTER_CONFIG = {
   2014: { qb: 1, rb: 2, wr: 2, te: 1, flex: 1, k: 1, def: 1 },
@@ -753,15 +754,16 @@ export async function buildMatchupContext({ season, week, team, opp }) {
 // ── Contexto de Power Ranking (um time na semana) ───────────────────────
 export async function buildPowerRankingContext({ season, week, team }) {
   const base = await buildMatchupContext({ season, week, team })
-  if (!base) return null
+  if (!base) return buildNoGamePowerRankingContext({ season, week, team })
   const { games } = await loadData()
   const rowsAll = teamGames(games)
   const weekRows = rowsAll.filter(x => str(x.Season) === str(season) && str(x.Week) === str(week))
   const me = weekRows.find(x => norm(x.Team) === norm(team))
-  const ranking = weekRows
-    .filter(x => num(x['Power Ranking']) > 0)
+  const semJogo = (await getSheetRows('PR_SEM_JOGO', { fresh: true }).catch(() => []))
+    .filter(r => str(r.Season) === str(season) && str(r.Week).replace(/^'/, '') === str(week) && num(r['Power Ranking']) > 0)
+  const ranking = [...weekRows.filter(x => num(x['Power Ranking']) > 0), ...semJogo.map(r => ({ ...r, semJogo: true }))]
     .sort((x, y) => num(x['Power Ranking']) - num(y['Power Ranking']))
-    .map(x => `#${num(x['Power Ranking'])} ${str(x.Team)}${str(x['PR Delta']) ? ` (${str(x['PR Delta'])})` : ''}`)
+    .map(x => `#${num(x['Power Ranking'])} ${str(x.Team)}${str(x['PR Delta']) ? ` (${str(x['PR Delta'])})` : ''}${x.semJogo ? ' [sem jogo nesta semana]' : ''}`)
   const prevNote = rowsAll
     .filter(x => norm(x.Team) === norm(team) && order(x) < order(me) && str(x.Note))
     .sort((x, y) => order(y) - order(x))[0]
@@ -835,6 +837,114 @@ export async function buildPowerRankingContext({ season, week, team }) {
     },
     previousPrNote: prevNote ? `${gameLabel(prevNote)}: ${trimRecap(prevNote.Note, 400)}` : '',
   }
+}
+
+// ── Power Ranking de quem NÃO jogou na semana (aba PR_SEM_JOGO) ─────────
+// Folga, quem já terminou a temporada, quem espera o Unicórnio Bowl. Só fatos
+// até a semana pedida; nenhum jogo desta semana (não houve).
+async function buildNoGamePowerRankingContext({ season, week, team }) {
+  const [{ games }, semJogo] = await Promise.all([loadData(), getSheetRows('PR_SEM_JOGO', { fresh: true }).catch(() => [])])
+  const same = (r, s, w) => str(r.Season) === str(s) && str(r.Week).replace(/^'/, '') === str(w)
+  const me = semJogo.find(r => same(r, season, week) && norm(r.Team) === norm(team))
+  if (!me) return null
+  const rowsAll = teamGames(games)
+  const ref = { Season: str(season), Week: str(week) }
+  const rows = rowsAll.filter(x => order(x) <= order(ref))
+  const seasonRows = rows.filter(x => str(x.Season) === str(season))
+  const focus = str(me.Team)
+  const mine = seasonRows.filter(x => norm(x.Team) === norm(focus)).sort(byOrder)
+  const last = mine[mine.length - 1]
+  const table = standings(seasonRows, str(season))
+  const previousRows = rows.filter(x => order(x) < order(ref))
+  const hon = honors(previousRows)
+  const status = noGameStatus(mine, week)
+
+  // Ranking da semana: quem jogou (GAME_FACTS_ALL) + quem não jogou (PR_SEM_JOGO)
+  const ranking = [
+    ...rowsAll.filter(x => same(x, season, week) && num(x['Power Ranking']) > 0).map(x => ({ team: str(x.Team), pos: num(x['Power Ranking']), delta: str(x['PR Delta']), sem: false })),
+    ...semJogo.filter(r => same(r, season, week) && num(r['Power Ranking']) > 0).map(r => ({ team: str(r.Team), pos: num(r['Power Ranking']), delta: str(r['PR Delta']), sem: true })),
+  ].sort((a, b) => a.pos - b.pos).map(x => `#${x.pos} ${x.team}${x.delta ? ` (${x.delta})` : ''}${x.sem ? ' [sem jogo]' : ''}`)
+
+  // Ataque na temporada regular, entre todos os times
+  const ppg = {}
+  seasonRows.filter(x => stage(x) === 'reg season').forEach(x => { const t = str(x.Team); ppg[t] = ppg[t] || { pf: 0, n: 0 }; ppg[t].pf += num(x.PF); ppg[t].n++ })
+  const ppgRank = Object.entries(ppg).sort((x, y) => y[1].pf / y[1].n - x[1].pf / x[1].n).map(([t]) => t)
+
+  // Próximo jogo (Sleeper; a semana do texto já está fechada na planilha)
+  let next = null
+  const info = await getLeagueInfo().catch(() => null)
+  if (info?.season === str(season)) {
+    const n = Math.floor(weekNum(ref)) + 1
+    const ms = await getSleeperWeek(n, { closedThrough: n - 1 }).catch(() => [])
+    const m = ms.find(x => x.teams.some(t => norm(t.team) === norm(focus)))
+    if (m) {
+      const opp = m.teams.find(t => norm(t.team) !== norm(focus)).team
+      const hh = h2h(rows, focus, opp, { ...ref, Week: String(weekNum(ref) + 0.5) })
+      const oppRec = table.find(r => norm(r.team) === norm(opp))
+      next = { week: String(n), opp, gameType: m.gameType || '', oppRecord: oppRec ? recordStr(oppRec) : '', series: hh.meetings.length ? `${focus} ${hh.wa} x ${hh.wb} ${opp} em ${hh.meetings.length} jogos` : 'nunca se enfrentaram' }
+    }
+  }
+  const prevNote = [...semJogo.filter(r => norm(r.Team) === norm(focus) && str(r.Note) && order({ Season: str(r.Season), Week: str(r.Week).replace(/^'/, '') }) < order(ref)).map(r => ({ Season: r.Season, Week: str(r.Week).replace(/^'/, ''), Note: r.Note })),
+    ...rowsAll.filter(x => norm(x.Team) === norm(focus) && order(x) < order(ref) && str(x.Note))]
+    .sort((x, y) => order(y) - order(x))[0]
+  const phase = await buildSeasonPhase({ season, week, seasonRows, table }).catch(() => null)
+  const lastSeason = Object.keys(hon).filter(s => Number(s) < Number(season) && hon[s].champion).sort((x, y) => Number(y) - Number(x))[0]
+  return {
+    mode: 'pr-sem-jogo',
+    season: str(season),
+    week: str(week),
+    focus,
+    status: status.long,
+    phase,
+    powerRanking: {
+      position: str(me['Power Ranking']),
+      delta: str(me['PR Delta']),
+      trend: str(me.Trend),
+      record: `${str(me.Wins)}-${str(me.Losses)}`,
+      avgPF: str(me.AVG_PF),
+      overallWins: str(me.OVW),
+      table: ranking,
+      ppg: ppg[focus] ? `${f2(ppg[focus].pf / ppg[focus].n)} pontos por jogo na temporada regular (${ordinal(ppgRank.indexOf(focus) + 1)} de ${ppgRank.length})` : '',
+      next,
+    },
+    lastGame: last ? `${gameLabel(last)}: ${focus} ${f2(num(last.PF))} x ${f2(num(last.PA))} ${str(last.Opponent)} → ${resultOf(last) === 'W' ? 'vitória' : resultOf(last) === 'L' ? 'derrota' : 'empate'} de ${focus}` : '',
+    lastRecap: last && str(last['Recap da Partida']) ? trimRecap(last['Recap da Partida'], 600) : '',
+    previousPrNote: prevNote ? `${gameLabel(prevNote)}: ${trimRecap(prevNote.Note, 400)}` : '',
+    franchise: franchiseLine(focus, hon, previousRows),
+    honors: hon,
+    currentChampion: lastSeason ? { team: hon[lastSeason].champion, season: lastSeason } : null,
+  }
+}
+
+export function renderNoGameContext(ctx) {
+  const L = []
+  const p = ctx.powerRanking
+  L.push(`# DOSSIÊ — ${ctx.season} · Week ${ctx.week} · POWER RANKING DE ${ctx.focus} (SEM JOGO NESTA SEMANA)`)
+  L.push('')
+  L.push(`ATENÇÃO: ${ctx.focus} NÃO JOGOU nesta semana: ${ctx.status}. Não existe placar, adversário, pontuação nem atuação de jogador de ${ctx.focus} nesta semana: não invente nada disso. O verbete fala da posição no ranking, da campanha, da última partida (abaixo), da situação no mata-mata e do próximo jogo, se houver.`)
+  const phaseLines = renderSeasonPhase(ctx.phase, ctx.focus)
+  if (phaseLines.length) { L.push(''); L.push(...phaseLines) }
+  L.push('')
+  L.push(`## POWER RANKING — foco em ${ctx.focus}`)
+  const facts = [
+    p.position && `Posição: #${p.position}${num(p.delta) ? ` (variação ${p.delta}${p.trend ? `, ${p.trend}` : ''}: mudou só porque os outros jogaram)` : ' (mesma posição da semana anterior)'}`,
+    p.record !== '-' && `Campanha ${p.record}`,
+    p.avgPF && `Média ${p.avgPF}`,
+    p.overallWins && `Overall wins ${p.overallWins}`,
+  ].filter(Boolean)
+  if (facts.length) L.push(facts.join(' · '))
+  if (p.ppg) L.push(`Ataque: ${p.ppg}`)
+  if (p.table.length) L.push(`Ranking da semana (todos os times; [sem jogo] = não jogou nesta semana): ${p.table.join(' · ')}`)
+  if (ctx.lastGame) L.push(`ÚLTIMA PARTIDA (antes desta semana): ${ctx.lastGame}`)
+  if (ctx.lastRecap) L.push(`Recap dessa partida (versão oficial; não repita frases): ${ctx.lastRecap}`)
+  if (p.next) L.push(`PRÓXIMO JOGO (Week ${p.next.week}${p.next.gameType ? `, ${p.next.gameType}` : ''}): contra ${p.next.opp}${p.next.oppRecord ? ` (${p.next.oppRecord})` : ''} · série: ${p.next.series}. É o futuro: pode provocar e falar do que está em jogo, sem prever o resultado.`)
+  else L.push(`PRÓXIMO JOGO: nenhum definido para ${ctx.focus} na próxima semana. Não invente adversário.`)
+  if (ctx.previousPrNote) L.push(`Verbete anterior (não repita): ${ctx.previousPrNote}`)
+  L.push('')
+  L.push('## FRANQUIA (só até esta semana)')
+  if (ctx.currentChampion) L.push(`ATUAL CAMPEÃO: ${ctx.currentChampion.team} (${ctx.currentChampion.season}). Só ele pode ser chamado de "atual campeão".`)
+  if (ctx.franchise) L.push(`- ${ctx.franchise}`)
+  return L.join('\n')
 }
 
 // ── Texto do dossiê (o que vai para o prompt) ───────────────────────────
@@ -943,10 +1053,11 @@ export async function buildWeekContext({ season, week }) {
   const flops = players.filter(p => p.slot !== 'K').sort((a, b) => a.pts - b.pts).slice(0, 3)
   const table = standings(seasonRows, str(season))
   const tableBefore = standings(seasonRows.filter(x => order(x) < order(ref)), str(season))
-  const pr = weekRows
-    .filter(x => num(x['Power Ranking']) > 0)
+  const semJogo = (await getSheetRows('PR_SEM_JOGO', { fresh: true }).catch(() => []))
+    .filter(r => str(r.Season) === str(season) && str(r.Week).replace(/^'/, '') === str(week) && num(r['Power Ranking']) > 0)
+  const pr = [...weekRows.filter(x => num(x['Power Ranking']) > 0), ...semJogo.map(r => ({ ...r, semJogo: true }))]
     .sort((x, y) => num(x['Power Ranking']) - num(y['Power Ranking']))
-    .map(x => ({ team: str(x.Team), pos: num(x['Power Ranking']), delta: str(x['PR Delta']) }))
+    .map(x => ({ team: str(x.Team), pos: num(x['Power Ranking']), delta: str(x['PR Delta']), semJogo: !!x.semJogo }))
 
   // Próxima rodada: os pares (sem placar) da planilha ou do Sleeper
   let nextWeek = null
@@ -1041,7 +1152,7 @@ export function renderWeekContext(ctx) {
   }
   if (ctx.powerRanking.length) {
     L.push('')
-    L.push(`## POWER RANKINGS DA SEMANA: ${ctx.powerRanking.map(p => `#${p.pos} ${p.team}${p.delta ? ` (${p.delta})` : ''}`).join(' · ')}`)
+    L.push(`## POWER RANKINGS DA SEMANA: ${ctx.powerRanking.map(p => `#${p.pos} ${p.team}${p.delta ? ` (${p.delta})` : ''}${p.semJogo ? ' [sem jogo nesta semana]' : ''}`).join(' · ')}`)
   }
   if (ctx.nextWeek?.pairs?.length) {
     L.push('')
