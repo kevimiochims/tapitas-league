@@ -8,7 +8,13 @@ import DesktopScroll from "./components/DesktopScroll";
 const geistSans = Geist({ variable: "--font-geist-sans", subsets: ["latin"] });
 const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"] });
 
+// Endereço do site, para os links absolutos das prévias (Open Graph)
+const SITE_URL = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+  : 'https://tapitasleague.vercel.app'
+
 export const metadata = {
+  metadataBase: new URL(SITE_URL),
   title: "Tapitas League",
   description: "Fantasy Football League",
 };

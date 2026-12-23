@@ -56,7 +56,9 @@ export async function GET(request, { params }) {
     if (gif) return gif
   }
   try {
-    const res = await fetch(`https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1200`, {
+    // ?w=800: imagem menor (prévia de link no WhatsApp, que recusa imagem grande)
+    const w = Math.min(1200, Math.max(200, Number(new URL(request.url).searchParams.get('w')) || 1200))
+    const res = await fetch(`https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`, {
       cache: 'no-store',
       signal: AbortSignal.timeout(15000),
     })
