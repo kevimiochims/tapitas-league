@@ -43,12 +43,12 @@ export default function PowerCard({ team, next, h2h, star, prevRank, tierColor, 
         {star && (onOpenStar ? (
           <button type="button" onClick={onOpenStar} className="absolute bottom-3 right-3 max-w-[48%] rounded-lg bg-black/45 px-2 py-1 text-right backdrop-blur-sm transition-colors hover:bg-black/60">
             <div className="truncate text-[11px] font-semibold">{star.label}</div>
-            <div className="text-[10px] tabular-nums text-white/75">{star.pts.toFixed(2)} pts this week</div>
+            <div className="text-[10px] tabular-nums text-white/75">{star.pts.toFixed(2)} pts {star.when || 'this week'}</div>
           </button>
         ) : (
           <div className="absolute bottom-3 right-3 max-w-[48%] rounded-lg bg-black/45 px-2 py-1 text-right backdrop-blur-sm">
             <div className="truncate text-[11px] font-semibold">{star.label}</div>
-            <div className="text-[10px] tabular-nums text-white/75">{star.pts.toFixed(2)} pts this week</div>
+            <div className="text-[10px] tabular-nums text-white/75">{star.pts.toFixed(2)} pts {star.when || 'this week'}</div>
           </div>
         ))}
         <div className="absolute bottom-3 left-3 flex h-14 w-14 items-center justify-center rounded-full border-[3px] border-white text-[26px] font-black italic tabular-nums shadow-lg" style={{ background: tierColor || '#02275F' }}>
