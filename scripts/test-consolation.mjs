@@ -561,6 +561,21 @@ check('chaveamento sem os vencedores preenchidos: semanas 16 e 17 iguais às do 
   assert.equal(chave(atrasado, 2).length, 3)
   assert.equal(chave(atrasado, 3).length, 2)
 })
+
+// A importação gravou a semana 16 (placar final) antes de o Sleeper fechá-la:
+// a CALENDAR já tem a semana 17, com o chaveamento ainda sem os vencedores
+const antes = runAppsScript({ leagueOverrides: { last_scored_leg: 15 }, extra: p => (/^\/league\/\d+\/winners_bracket$/.test(p) ? semVencedores : /^\/league\/\d+\/matchups\/([1-9]|1[0-3])$/.test(p) ? [] : /^\/league\/\d+\/users$/.test(p) ? [] : undefined) })
+;[14, 15, 16].forEach(w => antes.context.__importa(w))
+antes.sheets.set('CALENDAR', makeSheet('CALENDAR', [['Season', 'Week', 'Team A', 'Team B']]))
+antes.context.atualizaCalendario()
+check('semana 16 importada antes de o Sleeper fechar: CALENDAR já tem os jogos da semana 17', () => {
+  const d = antes.sheets.get('CALENDAR').data
+  const w17 = d.filter(r => r[0] === 2025 && r[1] === 17).map(r => r[5]).sort()
+  assert.deepEqual(w17, ['3rd Place', 'Tapitas Bowl', 'Unicórnio'])
+  const final = d.find(r => r[0] === 2025 && r[1] === 17 && r[5] === 'Tapitas Bowl')
+  const m6 = bracket.find(m => m.p === 1)
+  assert.deepEqual([final[2], final[3]].sort(), [NAMES[m6.t1], NAMES[m6.t2]].sort())
+})
 fim.context.__week = 15
 fim.sheets.get('CALENDAR').data.splice(0)
 fim.sheets.get('CALENDAR').data.push(['Season', 'Week', 'Team A', 'Team B'])

@@ -796,7 +796,8 @@ export async function buildPowerRankingContext({ season, week, team }) {
     const info = await getLeagueInfo().catch(() => null)
     if (info?.season === str(season)) {
       const n = Math.floor(weekNum(me)) + 1
-      const ms = await getSleeperWeek(n).catch(() => [])
+      // A semana do texto já está na planilha com o placar final: vale como fechada
+      const ms = await getSleeperWeek(n, { closedThrough: n - 1 }).catch(() => [])
       const m = ms.find(x => x.teams.some(t => norm(t.team) === norm(focus)))
       if (m) { nextOpp = m.teams.find(t => norm(t.team) !== norm(focus)).team; nextWeek = String(n) }
     }
@@ -965,7 +966,7 @@ export async function buildWeekContext({ season, week }) {
     const info = await getLeagueInfo().catch(() => null)
     if (info?.season === str(season)) {
       const n = Math.floor(weekNum(ref)) + 1
-      const ms = await getSleeperWeek(n).catch(() => [])
+      const ms = await getSleeperWeek(n, { closedThrough: n - 1 }).catch(() => [])
       if (ms.length) nextWeek = { week: String(n), pairs: ms.map(m => m.teams.map(t => t.team)) }
     }
   }

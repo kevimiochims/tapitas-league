@@ -23,6 +23,9 @@ function executaRotinaSemanal() {
   executaEtapa_('Colunas H2H da GAME_FACTS_ALL (updateH2HColumns2026)', updateH2HColumns2026);
   executaEtapa_('Aba de Head-to-Head (updateHeadToHeadStats)', updateHeadToHeadStats);
   executaEtapa_('Power Rankings (calculatePowerRankingsV2)', calculatePowerRankingsV2);
+  // CALENDAR na hora: nos playoffs, a semana importada define os jogos da
+  // seguinte (antes dos textos de IA, que usam a CALENDAR e o "próximo jogo")
+  executaEtapa_('Calendário (atualizaCalendario)', atualizaCalendario);
 
   Logger.log(`[ROTINA] Concluída com sucesso (${((Date.now() - inicio) / 1000).toFixed(1)}s).`);
 }
@@ -195,7 +198,7 @@ function tarefasDaTemporada2026_() {
   const calendario = Number(props.getProperty('CALENDARIO_ATUALIZADO_EM') || 0);
   // A cada 12 h, e também logo que o Sleeper fecha uma semana nova (nos
   // playoffs, é quando os jogos da semana seguinte ficam definidos)
-  const fechouSemana = (Number(l.settings && l.settings.last_scored_leg) || 0) > Number(props.getProperty('CALENDARIO_SEMANA_FECHADA') || 0);
+  const fechouSemana = Math.max(Number(l.settings && l.settings.last_scored_leg) || 0, ultimaSemanaImportada2026_(liga.season)) > Number(props.getProperty('CALENDARIO_SEMANA_FECHADA') || 0);
   if (ativa && (fechouSemana || Date.now() - calendario > 12 * 3600 * 1000)) atualizaCalendario();
 
   // Tabela da temporada seguinte: assim que a temporada regular fecha
@@ -275,7 +278,9 @@ function atualizaCalendario() {
   // ele mostra são provisórios (a tabela da temporada regular), e a consolação
   // ainda não tem resultado: essas semanas ficam de fora até lá
   const liga = fetchSleeper2026(`/league/${CONFIG_2026.SLEEPER_LEAGUE_ID}`) || {};
-  const fechada = Number(liga.settings && liga.settings.last_scored_leg) || 0;
+  // Semana fechada: a do Sleeper ou a última já importada na planilha (a
+  // importação só grava com o placar final, às vezes antes de o Sleeper fechar)
+  const fechada = Math.max(Number(liga.settings && liga.settings.last_scored_leg) || 0, ultimaSemanaImportada2026_(ano));
   const linhas = [];
   for (let w = 1; w <= CONFIG_2026.TOTAL_WEEKS; w++) {
     if (w > CONFIG_2026.LAST_REG_SEASON_WEEK && fechada < w - 1) break;
@@ -1010,6 +1015,8 @@ function executaAutomacaoSemanal2026() {
       gamesSheet.getRange(lastRow + 1, 1, rowsToWrite.length, rowsToWrite[0].length).setValues(rowsToWrite);
       Logger.log(`[IMPORTAÇÃO] ✔ SUCESSO: Semana ${currentWeek} de ${CONFIG_2026.YEAR} gravada (${rowsToWrite.length} linhas, ${rowsToWrite.length / 2} confrontos) no fim da GAME_FACTS_ALL.`);
       registraEventoSleeper2026_(currentWeek, `importada: ${prontidao.motivo}`);
+      delete SEMANA_IMPORTADA_2026_[CONFIG_2026.YEAR];
+      Object.keys(PLANOS_CONSOLACAO_2026_).forEach(k => delete PLANOS_CONSOLACAO_2026_[k]);
       if (prontidao.aviso) avisaImportacao2026_(`Tapitas: semana ${currentWeek} importada sem confirmar AutoSub`, prontidao.aviso);
       return true;
     }
@@ -1849,6 +1856,34 @@ function montaPlanoConsolacao2026_(week, leagueId) {
   return { ano, seeds: s.seeds, jogos, playoffs };
 }
 
+// Última semana simples da temporada já gravada na GAME_FACTS_ALL (0 se nenhuma).
+// Lê só as colunas Season e Week; guardada durante a execução.
+const SEMANA_IMPORTADA_2026_ = {};
+function ultimaSemanaImportada2026_(ano) {
+  if (ano in SEMANA_IMPORTADA_2026_) return SEMANA_IMPORTADA_2026_[ano];
+  let ultima = 0;
+  try {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('GAME_FACTS_ALL');
+    const n = sh ? sh.getLastRow() - 1 : 0;
+    if (n > 0) {
+      const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(v => String(v).trim());
+      const iS = h.indexOf('Season'), iW = h.indexOf('Week');
+      if (iS >= 0 && iW >= 0) {
+        const seasons = sh.getRange(2, iS + 1, n, 1).getValues();
+        const weeks = sh.getRange(2, iW + 1, n, 1).getValues();
+        seasons.forEach((r, k) => {
+          const w = String(weeks[k][0]).replace(/^'/, '').trim();
+          if (Number(r[0]) === Number(ano) && /^\d+$/.test(w)) ultima = Math.max(ultima, Number(w));
+        });
+      }
+    }
+  } catch (e) {
+    Logger.log(`[CALENDAR] Não consegui ler as semanas importadas: ${e.message}`);
+  }
+  SEMANA_IMPORTADA_2026_[ano] = ultima;
+  return ultima;
+}
+
 // Jogos de uma rodada do chaveamento dos playoffs (1 = Wild Card, 2 = Conf
 // Finals e 5th Place, 3 = Tapitas Bowl e 3rd Place), só os com os dois times
 // definidos (pelo Sleeper ou pelos pontos da rodada anterior). [] se o
@@ -1862,7 +1897,7 @@ function jogosDoChaveamento2026_(leagueId, rodada) {
   // app/lib/consolation.js).
   const liga = fetchSleeper2026(`/league/${leagueId}`) || {};
   const inicio = Number(liga.settings && liga.settings.playoff_week_start) || CONFIG_2026.LAST_REG_SEASON_WEEK + 1;
-  const fechada = Number(liga.settings && liga.settings.last_scored_leg) || 0;
+  const fechada = Math.max(Number(liga.settings && liga.settings.last_scored_leg) || 0, ultimaSemanaImportada2026_(Number(liga.season)));
   const pontosCache = {};
   const pontosDaRodada = r => {
     const semana = inicio + r - 1;
