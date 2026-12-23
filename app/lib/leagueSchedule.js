@@ -64,11 +64,14 @@ async function getSheetWeek(season, week) {
 }
 
 // Confrontos de uma semana no Sleeper (pares pelo matchup_id)
-export function getSleeperWeek(week) {
+// closedThrough (opcional): a última semana que já se sabe que está fechada
+// (ex.: importada na planilha com o placar final), mesmo que o Sleeper ainda
+// não tenha fechado. Os textos de IA usam isso logo depois da importação.
+export function getSleeperWeek(week, { closedThrough = 0 } = {}) {
   // Pontos ao vivo: guarda 30s. Os pontos de cada jogador vêm das
   // estatísticas ao vivo (mais rápidas que o endpoint de confrontos), com a
   // projeção da semana junto.
-  return cached(`sleeper:matchups:${week}`, 30, async () => {
+  return cached(`sleeper:matchups:${week}:${closedThrough || 0}`, 30, async () => {
     const BASE = await leagueBase()
     const info = await getLeagueInfo().catch(() => null)
     const season = info?.season
@@ -114,7 +117,8 @@ export function getSleeperWeek(week) {
     // Playoffs e consolação antes de o Sleeper fechar a semana anterior: os
     // confrontos dele ainda são provisórios (tabela da temporada regular)
     const lastRegular = info?.playoffWeekStart ? info.playoffWeekStart - 1 : 17
-    if (week > lastRegular && info?.lastWeek != null && info.lastWeek < week - 1) return []
+    const lastClosed = Math.max(Number(info?.lastWeek) || 0, Number(closedThrough) || 0)
+    if (week > lastRegular && lastClosed < week - 1) return []
     let games = Array.from(groups.entries())
       .filter(([, teams]) => teams.length === 2)
       .map(([matchupId, teams]) => ({ matchupId, week: String(week), gameType: null, teams }))
@@ -124,7 +128,7 @@ export function getSleeperWeek(week) {
     const plan = await getConsolationPlan(info, week, teamByRoster).catch(err => { console.error('[consolation]', err.message); return null })
     // Playoffs pelo chaveamento oficial do Sleeper: logo depois da temporada
     // regular, os confrontos (matchup_id) da semana ainda são os provisórios
-    const bracketGames = week > lastRegular ? await getBracketGames(week - lastRegular).catch(() => []) : []
+    const bracketGames = week > lastRegular ? await getBracketGames(week - lastRegular, lastClosed).catch(() => []) : []
     if (bracketGames.length) {
       const inConsolation = new Set(plan ? plan.seeds : [])
       games = bracketGames
@@ -149,7 +153,7 @@ export function getSleeperWeek(week) {
 // Jogos de uma rodada do chaveamento dos playoffs (1 = Wild Card, 2 = Conf
 // Finals e 5th Place, 3 = Tapitas Bowl e 3rd Place), só com os dois times
 // definidos: [{ teams: [roster_id, roster_id], gameType }]
-async function getBracketGames(round) {
+async function getBracketGames(round, lastClosed) {
   const BASE = await leagueBase()
   const info = await getLeagueInfo().catch(() => null)
   const start = Number(info?.playoffWeekStart) || 15
@@ -159,7 +163,7 @@ async function getBracketGames(round) {
   const points = {}
   for (let r = 1; r < round; r++) {
     const week = start + r - 1
-    if (info?.lastWeek != null && info.lastWeek >= week) {
+    if (lastClosed >= week) {
       points[r] = pointsByRoster(await cached(`sleeper:matchups-raw:${week}`, 600, () => fetchJson(`${BASE}/matchups/${week}`)))
     }
   }

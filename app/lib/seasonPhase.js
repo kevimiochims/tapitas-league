@@ -206,8 +206,15 @@ export async function buildSeasonPhase({ season, week, seasonRows, table }) {
     const round = w - regWeeks
     const next = []
     if (round === 1) {
-      const conf = live ? live.bracket.filter(m => m.r === 2 && !m.p && m.t1 && m.t2) : []
-      if (conf.length) next.push(`Conf Finals: ${conf.map(m => `${m.t1} x ${m.t2}`).join(' e ')}`)
+      // Seed 1 e 2 já estão no chaveamento; o adversário é quem venceu o Wild
+      // Card ligado a ele (pela planilha, se o Sleeper ainda não preencheu)
+      const wcWinner = k => {
+        const m = live?.bracket.find(x => x.r === 1 && x.m === k)
+        const g = m && one('wild card').find(x => [x.winner, x.loser].some(t => norm(t) === norm(m.t1) || norm(t) === norm(m.t2)))
+        return g ? g.winner : null
+      }
+      const conf = live ? live.bracket.filter(m => m.r === 2 && !m.p).map(m => [m.t1, m.t2 || (m.t2From?.w ? wcWinner(m.t2From.w) : null)]).filter(([x, y]) => x && y) : []
+      if (conf.length) next.push(`Conf Finals: ${conf.map(([x, y]) => `${x} x ${y}`).join(' e ')}`)
       if (one('wild card').length === 2) next.push(`5th Place: ${one('wild card').map(g => g.loser).join(' x ')}`)
       const c7 = one('7th place')[0], c9 = one('consolation bracket')[0]
       if (c7 && c9) next.push(`8th Place: ${c7.loser} x ${c9.winner} (o perdedor vai pro Unicórnio Bowl, contra ${c9.loser})`)
